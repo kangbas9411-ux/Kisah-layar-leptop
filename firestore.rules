@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is number);
+    }
+
+    // --- VALIDATION HELPERS ---
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 200)) &&
+             isOptionalString(data, 'photoUrl', 600) &&
+             data.serverCreatedAt is timestamp && data.serverCreatedAt <= request.time &&
+             data.serverUpdatedAt is timestamp && data.serverUpdatedAt <= request.time;
+    }
+
+    function isValidAspectRatio(val) {
+      return val is string && (val == '9:16' || val == '16:9' || val == '1:1');
+    }
+
+    function isValidCropMode(data) {
+      return !('collageCropMode' in data) || data.collageCropMode == null ||
+             (data.collageCropMode is string && (data.collageCropMode == 'auto' || data.collageCropMode == 'grid'));
+    }
+
+    function isValidProjectKeys(data) {
+      return data.keys().hasAll([
+        'userId', 'name', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt',
+        'rawStory', 'splitConfig', 'aspectRatio', 'collageGrid', 'cutPanels', 'scenes',
+        'defaultSubtitleStyle', 'voicePreference'
+      ]) && data.keys().hasOnly([
+        'userId', 'name', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt',
+        'rawStory', 'aiPrompt', 'aiStylePreset', 'splitConfig', 'aspectRatio',
+        'autoSubtitleEnabled', 'backgroundMusicMood', 'backgroundMusicVolume',
+        'backgroundMusicBlobId', 'backgroundMusicName', 'collageBlobId', 'collageFileName',
+        'collageWidth', 'collageHeight', 'collageCropMode', 'collageSensitivity',
+        'collageTargetCount', 'collageGrid', 'collageCutRects', 'cutPanels', 'scenes',
+        'customVoices', 'defaultSubtitleStyle', 'voicePreference'
+      ]);
+    }
+
+    function isValidCloudProject(data, userId) {
+      return isValidProjectKeys(data) &&
+             data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+             data.createdAt is int && data.createdAt >= 0 &&
+             data.updatedAt is int && data.updatedAt >= 0 &&
+             data.serverCreatedAt is timestamp && data.serverCreatedAt <= request.time &&
+             data.serverUpdatedAt is timestamp && data.serverUpdatedAt <= request.time &&
+             data.rawStory is string && data.rawStory.size() <= 120000 &&
+             isOptionalString(data, 'aiPrompt', 4000) &&
+             isOptionalString(data, 'aiStylePreset', 100) &&
+             data.splitConfig is map &&
+             isValidAspectRatio(data.aspectRatio) &&
+             (!('autoSubtitleEnabled' in data) || data.autoSubtitleEnabled is bool) &&
+             isOptionalString(data, 'backgroundMusicMood', 40) &&
+             (!('backgroundMusicVolume' in data) || data.backgroundMusicVolume == null ||
+               (data.backgroundMusicVolume is number && data.backgroundMusicVolume >= 0 && data.backgroundMusicVolume <= 1)) &&
+             isOptionalString(data, 'backgroundMusicBlobId', 128) &&
+             isOptionalString(data, 'backgroundMusicName', 300) &&
+             isOptionalString(data, 'collageBlobId', 128) &&
+             isOptionalString(data, 'collageFileName', 300) &&
+             isOptionalNumber(data, 'collageWidth') &&
+             isOptionalNumber(data, 'collageHeight') &&
+             isValidCropMode(data) &&
+             (!('collageSensitivity' in data) || data.collageSensitivity == null ||
+               (data.collageSensitivity is number && data.collageSensitivity >= 0 && data.collageSensitivity <= 100)) &&
+             (!('collageTargetCount' in data) || data.collageTargetCount == null ||
+               (data.collageTargetCount is int && data.collageTargetCount >= 1 && data.collageTargetCount <= 100)) &&
+             data.collageGrid is map &&
+             (!('collageCutRects' in data) || (data.collageCutRects is list && data.collageCutRects.size() <= 120)) &&
+             data.cutPanels is list && data.cutPanels.size() <= 120 &&
+             data.scenes is list && data.scenes.size() <= 120 &&
+             (!('customVoices' in data) || (data.customVoices is list && data.customVoices.size() <= 40)) &&
+             data.defaultSubtitleStyle is map &&
+             data.voicePreference is map;
+    }
+
+    function isValidMediaKind(val) {
+      return val is string && (
+        val == 'collage' || val == 'panel' || val == 'scene_image' ||
+        val == 'scene_audio' || val == 'bg_music' || val == 'voice_sample'
+      );
+    }
+
+    function isValidCloudMediaMeta(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'kind', 'mimeType', 'name', 'size', 'storagePath', 'serverCreatedAt'
+      ]) && data.keys().hasOnly([
+        'userId', 'kind', 'mimeType', 'name', 'size', 'storagePath', 'serverCreatedAt'
+      ]) &&
+      data.userId is string && data.userId == userId &&
+      isValidMediaKind(data.kind) &&
+      data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 300 &&
+      data.size is int && data.size >= 0 && data.size <= 104857600 &&
+      data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500 &&
+      data.storagePath.matches('^users/' + userId + '/projects/[a-zA-Z0-9_\\-]+/media/[a-zA-Z0-9_\\-]+$') &&
+      data.serverCreatedAt is timestamp && data.serverCreatedAt <= request.time;
+    }
+
+    // --- COLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'serverCreatedAt', 'serverUpdatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'serverCreatedAt', 'serverUpdatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().serverCreatedAt == existing().serverCreatedAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'serverUpdatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidCloudProject(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(projectId) &&
+                         isValidCloudProject(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().serverCreatedAt == existing().serverCreatedAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'updatedAt', 'serverUpdatedAt', 'rawStory', 'aiPrompt',
+                           'aiStylePreset', 'splitConfig', 'aspectRatio', 'autoSubtitleEnabled',
+                           'backgroundMusicMood', 'backgroundMusicVolume', 'backgroundMusicBlobId',
+                           'backgroundMusicName', 'collageBlobId', 'collageFileName', 'collageWidth',
+                           'collageHeight', 'collageCropMode', 'collageSensitivity',
+                           'collageTargetCount', 'collageGrid', 'collageCutRects', 'cutPanels',
+                           'scenes', 'customVoices', 'defaultSubtitleStyle', 'voicePreference'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(projectId);
+
+        match /media/{blobId} {
+          allow get: if isOwner(userId) && isValidId(projectId) && isValidId(blobId);
+          allow list: if isOwner(userId) && isValidId(projectId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(blobId) &&
+                           isValidCloudMediaMeta(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+                           isValidId(projectId) &&
+                           isValidId(blobId) &&
+                           isValidCloudMediaMeta(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().serverCreatedAt == existing().serverCreatedAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'kind', 'mimeType', 'name', 'size', 'storagePath'
+                           ]);
+
+          allow delete: if isOwner(userId) && isValidId(projectId) && isValidId(blobId);
+        }
+      }
+    }
+  }
+}

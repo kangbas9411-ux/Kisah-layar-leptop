@@ -1,0 +1,238 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna KisahLayar Studio yang login dengan akun Google (privat per pemilik).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID Firebase Auth milik pemilik profil."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Nama tampilan akun Google."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email akun Google (privat hanya untuk pemilik)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "URL foto profil Google (opsional)."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen dari server (FieldValue.serverTimestamp())."
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan dokumen dari server (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "serverCreatedAt", "serverUpdatedAt"]
+    },
+    "CloudProject": {
+      "title": "CloudProject",
+      "description": "Metadata proyek, naskah cerita, narasi, subtitle, urutan adegan, dan pengaturan studio (tanpa token OAuth media sosial).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID pemilik proyek."
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama proyek KisahLayar Studio."
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Timestamp epoch milidetik saat proyek dibuat di klien."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Timestamp epoch milidetik untuk resolusi konflik last-write-wins lintas perangkat."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen dari server (FieldValue.serverTimestamp())."
+        },
+        "serverUpdatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan dokumen dari server (FieldValue.serverTimestamp())."
+        },
+        "rawStory": {
+          "type": "string",
+          "description": "Teks cerita mentah."
+        },
+        "aiPrompt": {
+          "type": "string",
+          "description": "Prompt ide cerita opsional."
+        },
+        "aiStylePreset": {
+          "type": "string",
+          "description": "Preset gaya narasi."
+        },
+        "splitConfig": {
+          "type": "object",
+          "description": "Konfigurasi pemotongan cerita."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["9:16", "16:9", "1:1"],
+          "description": "Rasio aspek kanvas video."
+        },
+        "autoSubtitleEnabled": {
+          "type": "boolean",
+          "description": "Status subtitle otomatis."
+        },
+        "backgroundMusicMood": {
+          "type": "string",
+          "description": "Mood musik latar."
+        },
+        "backgroundMusicVolume": {
+          "type": "number",
+          "description": "Volume musik latar (0 sampai 1)."
+        },
+        "backgroundMusicBlobId": {
+          "type": "string",
+          "description": "Referensi ID aset audio musik latar."
+        },
+        "backgroundMusicName": {
+          "type": "string",
+          "description": "Nama file musik latar."
+        },
+        "collageBlobId": {
+          "type": "string",
+          "description": "Referensi ID aset gambar kolase."
+        },
+        "collageFileName": {
+          "type": "string",
+          "description": "Nama file gambar kolase."
+        },
+        "collageWidth": {
+          "type": "number",
+          "description": "Lebar gambar kolase."
+        },
+        "collageHeight": {
+          "type": "number",
+          "description": "Tinggi gambar kolase."
+        },
+        "collageCropMode": {
+          "type": "string",
+          "enum": ["auto", "grid"],
+          "description": "Mode potong kolase."
+        },
+        "collageSensitivity": {
+          "type": "number",
+          "description": "Sensitivitas deteksi panel kolase otomatis."
+        },
+        "collageTargetCount": {
+          "type": "integer",
+          "description": "Jumlah target potongan manual (1 sampai 100)."
+        },
+        "collageGrid": {
+          "type": "object",
+          "description": "Konfigurasi grid kolase."
+        },
+        "collageCutRects": {
+          "type": "array",
+          "description": "Koordinat kotak potongan kolase."
+        },
+        "cutPanels": {
+          "type": "array",
+          "description": "Daftar panel hasil potong kolase."
+        },
+        "scenes": {
+          "type": "array",
+          "description": "Daftar adegan terurut beserta narasi, subtitle, durasi, animasi, dan referensi media."
+        },
+        "customVoices": {
+          "type": "array",
+          "description": "Daftar metadata suara tambahan milik proyek."
+        },
+        "defaultSubtitleStyle": {
+          "type": "object",
+          "description": "Gaya subtitle default proyek."
+        },
+        "voicePreference": {
+          "type": "object",
+          "description": "Preferensi suara narator."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "createdAt",
+        "updatedAt",
+        "serverCreatedAt",
+        "serverUpdatedAt",
+        "rawStory",
+        "splitConfig",
+        "aspectRatio",
+        "collageGrid",
+        "cutPanels",
+        "scenes",
+        "defaultSubtitleStyle",
+        "voicePreference"
+      ]
+    },
+    "CloudMediaMeta": {
+      "title": "CloudMediaMeta",
+      "description": "Metadata file media (gambar adegan, kolase, panel, audio) yang disimpan di Firebase Storage milik pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID pemilik media."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["collage", "panel", "scene_image", "scene_audio", "bg_music", "voice_sample"],
+          "description": "Jenis aset media."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type file media."
+        },
+        "name": {
+          "type": "string",
+          "description": "Nama asli file media."
+        },
+        "size": {
+          "type": "integer",
+          "description": "Ukuran file dalam byte."
+        },
+        "storagePath": {
+          "type": "string",
+          "description": "Path file pada bucket Firebase Storage."
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu unggah dari server (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "kind", "mimeType", "name", "size", "storagePath", "serverCreatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil pengguna yang terisolasi per UID."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProject" },
+      "description": "Daftar proyek KisahLayar Studio milik masing-masing pengguna."
+    },
+    "/users/{userId}/projects/{projectId}/media/{blobId}": {
+      "schema": { "$ref": "#/entities/CloudMediaMeta" },
+      "description": "Metadata aset media (gambar, kolase, audio) yang disinkronkan lewat Firebase Storage."
+    }
+  }
+}

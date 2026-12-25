@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">KisahLayar</string>
+    <string name="studio_title">KisahLayar Studio</string>
+    <string name="studio_subtitle">Craft visual stories with voice &amp; cinema flow</string>
+    <string name="new_story">New Story</string>
+    <string name="empty_studio_title">Your Stage Is Ready</string>
+    <string name="empty_studio_body">Create a visual storyboard, record your voiceover, and preview it in Theater mode.</string>
+    <string name="permission_mic_title">Microphone Access Needed</string>
+    <string name="permission_mic_rationale">KisahLayar Studio uses your microphone to record scene voiceovers and display live audio levels.</string>
+    <string name="grant_mic_permission">Allow Microphone</string>
+</resources>

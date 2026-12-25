@@ -1,0 +1,8 @@
+{
+  "name": " KisahLayar leptop",
+  "description": "A multimedia production and mobile studio app with audio recording and media management capabilities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
