@@ -128,6 +128,23 @@
           "enum": ["auto", "grid"],
           "description": "Mode potong kolase."
         },
+        "collageBorderColorMode": {
+          "type": "string",
+          "enum": ["auto", "white", "black", "custom"],
+          "description": "Mode warna garis pembatas kolase."
+        },
+        "collageBorderHex": {
+          "type": "string",
+          "description": "Kode warna hex kustom untuk garis pembatas kolase."
+        },
+        "collageStrictBorderOnly": {
+          "type": "boolean",
+          "description": "Jika true, hanya memotong tepat di garis pembatas dan mengabaikan garis dalam foto."
+        },
+        "collageInsetPx": {
+          "type": "integer",
+          "description": "Pemotongan tepi ke dalam (inset trim) dalam piksel untuk membuang sisa garis."
+        },
         "collageSensitivity": {
           "type": "number",
           "description": "Sensitivitas deteksi panel kolase otomatis."
@@ -143,6 +160,10 @@
         "collageCutRects": {
           "type": "array",
           "description": "Koordinat kotak potongan kolase."
+        },
+        "collageCategories": {
+          "type": "array",
+          "description": "Daftar kategori kolase (multi-kategori untuk galeri banyak)."
         },
         "cutPanels": {
           "type": "array",

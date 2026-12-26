@@ -90,11 +90,24 @@ export interface SceneItem {
 
 export type CollageCropMode = 'auto' | 'grid';
 
+export type CollageBorderColorMode = 'auto' | 'white' | 'black' | 'custom';
+
+export type CollageCellRatioPreset = 'auto' | '16:9' | '9:16' | '1:1' | '4:3' | '640x450' | 'custom';
+
 export interface CollageGridConfig {
   rows: number;
   cols: number;
   outerMarginPx: number;
   gapPx: number;
+  outerMarginX?: number;
+  outerMarginY?: number;
+  gapX?: number;
+  gapY?: number;
+  insetPx?: number;
+  targetCellRatio?: CollageCellRatioPreset;
+  targetCellWidth?: number;
+  targetCellHeight?: number;
+  lockOutputSize?: boolean;
 }
 
 export interface CollageCutRect {
@@ -108,6 +121,17 @@ export interface CollageCutRect {
   height: number;
 }
 
+export interface CollageCategoryItem {
+  id: string;
+  name: string;
+  collageBlobId: string | null;
+  collageFileName: string | null;
+  collageWidth: number | null;
+  collageHeight: number | null;
+  panelCount: number;
+  createdAt: number;
+}
+
 export interface CutPanelItem {
   id: string;
   order: number;
@@ -116,6 +140,8 @@ export interface CutPanelItem {
   height: number;
   byteSize: number;
   assignedSceneId: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
 }
 
 export interface StorySplitConfig {
@@ -165,10 +191,15 @@ export interface StudioProject {
   collageWidth: number | null;
   collageHeight: number | null;
   collageCropMode?: CollageCropMode;
+  collageBorderColorMode?: CollageBorderColorMode;
+  collageBorderHex?: string;
+  collageStrictBorderOnly?: boolean;
+  collageInsetPx?: number;
   collageSensitivity?: number;
   collageTargetCount?: number;
   collageGrid: CollageGridConfig;
   collageCutRects?: CollageCutRect[];
+  collageCategories?: CollageCategoryItem[];
   cutPanels: CutPanelItem[];
   scenes: SceneItem[];
   customVoices?: CustomVoiceItem[];

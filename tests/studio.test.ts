@@ -1,7 +1,12 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detectCollagePanelsFromImageData } from '../src/utils/collageDetector';
-import { computeCollageCropRects, computeCollageRectsByCount } from '../src/utils/collageMath';
+import {
+  computeCollageCropRects,
+  computeCollageRectsByCount,
+  resolveCellOutputDimensions,
+  resolveCellTargetAspect,
+} from '../src/utils/collageMath';
 import {
   base64ToBlob,
   blobToBase64,
@@ -1351,5 +1356,170 @@ describe('Sinkronisasi Cloud & Keamanan Data (cloudSyncService)', () => {
     expect(getSyncStatusLabel('syncing', true, 2)).toBe('Menyinkronkan (2)...');
     expect(getSyncStatusLabel('synced', true)).toBe('Tersimpan di Cloud');
   });
+
+  it('menyimpan collageCategories dan pengaturan presisi garis putih ke payload cloud dengan aman', () => {
+    const project = createEmptyProject('Proyek Multi Kategori');
+    project.collageBorderColorMode = 'white';
+    project.collageBorderHex = '#ffffff';
+    project.collageStrictBorderOnly = true;
+    project.collageInsetPx = 2;
+    project.collageCategories = [
+      {
+        id: 'cat_a',
+        name: 'Kategori A',
+        collageBlobId: 'blob_a',
+        collageFileName: 'kolase_a.jpg',
+        collageWidth: 1280,
+        collageHeight: 720,
+        panelCount: 10,
+        createdAt: 1000,
+      },
+      {
+        id: 'cat_b',
+        name: 'Kategori B',
+        collageBlobId: 'blob_b',
+        collageFileName: 'kolase_b.jpg',
+        collageWidth: 640,
+        collageHeight: 450,
+        panelCount: 10,
+        createdAt: 2000,
+      },
+    ];
+
+    const clean = sanitizeProjectForCloud('user_abc_123', project);
+    expect(clean.collageBorderColorMode).toBe('white');
+    expect(clean.collageStrictBorderOnly).toBe(true);
+    expect(clean.collageInsetPx).toBe(2);
+    expect(Array.isArray(clean.collageCategories)).toBe(true);
+    expect((clean.collageCategories as unknown[]).length).toBe(2);
+    expect(Object.values(clean).every((v) => v !== undefined)).toBe(true);
+  });
 });
+
+describe('Presisi Garis Putih, Abaikan Garis Dalam Foto & Grid 16:9 / 640×450', () => {
+  function makeBuf(w: number, h: number, bg: [number, number, number]): Uint8ClampedArray {
+    const buf = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      buf[i * 4] = bg[0];
+      buf[i * 4 + 1] = bg[1];
+      buf[i * 4 + 2] = bg[2];
+      buf[i * 4 + 3] = 255;
+    }
+    return buf;
+  }
+
+  function paintPhotoWithInternalLines(
+    buf: Uint8ClampedArray,
+    W: number,
+    rx: number,
+    ry: number,
+    rw: number,
+    rh: number,
+    seed: number,
+  ) {
+    const internalY = ry + Math.floor(rh * (0.25 + (seed % 3) * 0.2));
+    const internalX = rx + Math.floor(rw * (0.25 + ((seed + 1) % 3) * 0.2));
+    for (let y = ry; y < ry + rh; y += 1) {
+      for (let x = rx; x < rx + rw; x += 1) {
+        const idx = (y * W + x) * 4;
+        // Simulate textured photo + strong internal lines spanning up to 85% of this cell
+        // plus a bright white sky band at the top of cell 1 (which must NEVER trigger a cut)
+        const isBrightSky = seed === 1 && y < ry + 26;
+        const isInternalH = y === internalY && x > rx + 6 && x < rx + rw - 10;
+        const isInternalV = x === internalX && y > ry + 6 && y < ry + rh - 10;
+        if (isBrightSky) {
+          buf[idx] = 248;
+          buf[idx + 1] = 249;
+          buf[idx + 2] = 252;
+        } else if (isInternalH || isInternalV) {
+          buf[idx] = 255;
+          buf[idx + 1] = 255;
+          buf[idx + 2] = 255;
+        } else {
+          buf[idx] = 40 + ((x * 5 + seed * 37) % 140);
+          buf[idx + 1] = 60 + ((y * 7 + seed * 29) % 130);
+          buf[idx + 2] = 55 + ((x * 3 + y * 5 + seed * 43) % 130);
+        }
+        buf[idx + 3] = 255;
+      }
+    }
+  }
+
+  it('mengunci tepat 4 kotak pada garis putih penuh dan tidak pernah memotong garis putih atau langit di dalam foto', () => {
+    const W = 416;
+    const H = 246;
+    const buf = makeBuf(W, H, [255, 255, 255]);
+    // 2×2 grid, outer margin 6px, center white divider 4px -> each cell exactly 200×115
+    paintPhotoWithInternalLines(buf, W, 6, 6, 200, 115, 1);
+    paintPhotoWithInternalLines(buf, W, 210, 6, 200, 115, 2);
+    paintPhotoWithInternalLines(buf, W, 6, 125, 200, 115, 3);
+    paintPhotoWithInternalLines(buf, W, 210, 125, 200, 115, 4);
+
+    const resAuto = detectCollagePanelsFromImageData(buf, W, H, 60, W, H, {
+      borderColorMode: 'auto',
+    });
+    expect(resAuto.detectionMethod).toBe('white_border');
+    expect(resAuto.rects).toHaveLength(4);
+    expect(resAuto.rects[0]).toMatchObject({ x: 6, y: 6, width: 200, height: 115 });
+    expect(resAuto.rects[3]).toMatchObject({ x: 210, y: 125, width: 200, height: 115 });
+
+    const resStrict = detectCollagePanelsFromImageData(buf, W, H, 60, W, H, {
+      borderColorMode: 'white',
+      strictBorderOnly: true,
+      insetPx: 2,
+    });
+    expect(resStrict.rects).toHaveLength(4);
+    expect(resStrict.rects[0]).toMatchObject({ x: 8, y: 8, width: 196, height: 111 });
+  });
+
+  it('menghitung grid 16:9 dan 640×450 tanpa drift pembulatan dan mengunci dimensi output', () => {
+    // 10 kotak 16:9 (5 kolom × 2 baris) pada kanvas 1600×360
+    const aspect169 = resolveCellTargetAspect('16:9');
+    const layout169 = computeCollageRectsByCount(1600, 360, 10, {
+      targetCellAspect: aspect169,
+      outerMarginX: 0,
+      outerMarginY: 0,
+      gapX: 0,
+      gapY: 0,
+    });
+    expect(layout169.rects).toHaveLength(10);
+    expect(layout169.cols).toBe(5);
+    expect(layout169.rows).toBe(2);
+    expect(layout169.rects[0].width).toBe(320);
+    expect(layout169.rects[0].height).toBe(180);
+    expect(layout169.rects[4].x + layout169.rects[4].width).toBe(1600);
+    expect(layout169.rects[9].y + layout169.rects[9].height).toBe(360);
+
+    // Independent margins/gaps + inset trim on 640×450 grid
+    const rects640 = computeCollageCropRects(1310, 924, {
+      rows: 2,
+      cols: 2,
+      outerMarginPx: 0,
+      gapPx: 0,
+      outerMarginX: 10,
+      outerMarginY: 8,
+      gapX: 10,
+      gapY: 8,
+      insetPx: 0,
+      targetCellRatio: '640x450',
+      lockOutputSize: true,
+    });
+    expect(rects640).toHaveLength(4);
+    expect(rects640[0]).toMatchObject({ x: 10, y: 8, width: 640, height: 450 });
+    expect(rects640[1]).toMatchObject({ x: 660, y: 8, width: 640, height: 450 });
+    expect(rects640[2]).toMatchObject({ x: 10, y: 466, width: 640, height: 450 });
+    expect(rects640[3]).toMatchObject({ x: 660, y: 466, width: 640, height: 450 });
+
+    const out640 = resolveCellOutputDimensions({
+      rows: 2,
+      cols: 2,
+      outerMarginPx: 0,
+      gapPx: 0,
+      targetCellRatio: '640x450',
+      lockOutputSize: true,
+    });
+    expect(out640).toEqual({ width: 640, height: 450 });
+  });
+});
+
 

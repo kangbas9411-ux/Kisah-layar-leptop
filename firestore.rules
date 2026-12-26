@@ -54,6 +54,16 @@ service cloud.firestore {
              (data.collageCropMode is string && (data.collageCropMode == 'auto' || data.collageCropMode == 'grid'));
     }
 
+    function isValidBorderColorMode(data) {
+      return !('collageBorderColorMode' in data) || data.collageBorderColorMode == null ||
+             (data.collageBorderColorMode is string && (
+               data.collageBorderColorMode == 'auto' ||
+               data.collageBorderColorMode == 'white' ||
+               data.collageBorderColorMode == 'black' ||
+               data.collageBorderColorMode == 'custom'
+             ));
+    }
+
     function isValidProjectKeys(data) {
       return data.keys().hasAll([
         'userId', 'name', 'createdAt', 'updatedAt', 'serverCreatedAt', 'serverUpdatedAt',
@@ -64,9 +74,10 @@ service cloud.firestore {
         'rawStory', 'aiPrompt', 'aiStylePreset', 'splitConfig', 'aspectRatio',
         'autoSubtitleEnabled', 'backgroundMusicMood', 'backgroundMusicVolume',
         'backgroundMusicBlobId', 'backgroundMusicName', 'collageBlobId', 'collageFileName',
-        'collageWidth', 'collageHeight', 'collageCropMode', 'collageSensitivity',
-        'collageTargetCount', 'collageGrid', 'collageCutRects', 'cutPanels', 'scenes',
-        'customVoices', 'defaultSubtitleStyle', 'voicePreference'
+        'collageWidth', 'collageHeight', 'collageCropMode', 'collageBorderColorMode',
+        'collageBorderHex', 'collageStrictBorderOnly', 'collageInsetPx', 'collageSensitivity',
+        'collageTargetCount', 'collageGrid', 'collageCutRects', 'collageCategories',
+        'cutPanels', 'scenes', 'customVoices', 'defaultSubtitleStyle', 'voicePreference'
       ]);
     }
 
@@ -94,14 +105,20 @@ service cloud.firestore {
              isOptionalNumber(data, 'collageWidth') &&
              isOptionalNumber(data, 'collageHeight') &&
              isValidCropMode(data) &&
+             isValidBorderColorMode(data) &&
+             isOptionalString(data, 'collageBorderHex', 20) &&
+             (!('collageStrictBorderOnly' in data) || data.collageStrictBorderOnly == null || data.collageStrictBorderOnly is bool) &&
+             (!('collageInsetPx' in data) || data.collageInsetPx == null ||
+               (data.collageInsetPx is int && data.collageInsetPx >= 0 && data.collageInsetPx <= 40)) &&
              (!('collageSensitivity' in data) || data.collageSensitivity == null ||
                (data.collageSensitivity is number && data.collageSensitivity >= 0 && data.collageSensitivity <= 100)) &&
              (!('collageTargetCount' in data) || data.collageTargetCount == null ||
                (data.collageTargetCount is int && data.collageTargetCount >= 1 && data.collageTargetCount <= 100)) &&
              data.collageGrid is map &&
-             (!('collageCutRects' in data) || (data.collageCutRects is list && data.collageCutRects.size() <= 120)) &&
-             data.cutPanels is list && data.cutPanels.size() <= 120 &&
-             data.scenes is list && data.scenes.size() <= 120 &&
+             (!('collageCutRects' in data) || (data.collageCutRects is list && data.collageCutRects.size() <= 300)) &&
+             (!('collageCategories' in data) || (data.collageCategories is list && data.collageCategories.size() <= 30)) &&
+             data.cutPanels is list && data.cutPanels.size() <= 300 &&
+             data.scenes is list && data.scenes.size() <= 300 &&
              (!('customVoices' in data) || (data.customVoices is list && data.customVoices.size() <= 40)) &&
              data.defaultSubtitleStyle is map &&
              data.voicePreference is map;
@@ -169,9 +186,11 @@ service cloud.firestore {
                            'aiStylePreset', 'splitConfig', 'aspectRatio', 'autoSubtitleEnabled',
                            'backgroundMusicMood', 'backgroundMusicVolume', 'backgroundMusicBlobId',
                            'backgroundMusicName', 'collageBlobId', 'collageFileName', 'collageWidth',
-                           'collageHeight', 'collageCropMode', 'collageSensitivity',
-                           'collageTargetCount', 'collageGrid', 'collageCutRects', 'cutPanels',
-                           'scenes', 'customVoices', 'defaultSubtitleStyle', 'voicePreference'
+                           'collageHeight', 'collageCropMode', 'collageBorderColorMode',
+                           'collageBorderHex', 'collageStrictBorderOnly', 'collageInsetPx',
+                           'collageSensitivity', 'collageTargetCount', 'collageGrid',
+                           'collageCutRects', 'collageCategories', 'cutPanels', 'scenes',
+                           'customVoices', 'defaultSubtitleStyle', 'voicePreference'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(projectId);

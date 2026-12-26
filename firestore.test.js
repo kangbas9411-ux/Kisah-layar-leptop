@@ -118,6 +118,28 @@ test("Owner can create, list, update, and delete own projects", async () => {
       name: "Kisah Revisi Laptop",
       updatedAt: Date.now() + 50,
       serverUpdatedAt: new Date(Date.now() - 1000),
+      collageBorderColorMode: "white",
+      collageStrictBorderOnly: true,
+      collageInsetPx: 2,
+      collageCategories: [
+        {
+          id: "cat_a",
+          name: "Kategori A",
+          collageBlobId: "blob_a",
+          collageFileName: "a.jpg",
+          collageWidth: 1280,
+          collageHeight: 720,
+          panelCount: 10,
+          createdAt: Date.now() - 2000,
+        },
+      ],
+    })
+  );
+
+  // Invalid border mode must be rejected
+  await assertFails(
+    projRef.update({
+      collageBorderColorMode: "rainbow",
     })
   );
 

@@ -58,10 +58,15 @@ const ALLOWED_PROJECT_KEYS = [
   'collageWidth',
   'collageHeight',
   'collageCropMode',
+  'collageBorderColorMode',
+  'collageBorderHex',
+  'collageStrictBorderOnly',
+  'collageInsetPx',
   'collageSensitivity',
   'collageTargetCount',
   'collageGrid',
   'collageCutRects',
+  'collageCategories',
   'cutPanels',
   'scenes',
   'customVoices',
@@ -202,14 +207,27 @@ export function sanitizeProjectForCloud(
         ? project.collageHeight
         : null,
     collageCropMode: safeCropMode,
+    collageBorderColorMode:
+      project.collageBorderColorMode === 'white' ||
+      project.collageBorderColorMode === 'black' ||
+      project.collageBorderColorMode === 'custom'
+        ? project.collageBorderColorMode
+        : 'auto',
+    collageBorderHex: clampString(project.collageBorderHex ?? '#ffffff', 20),
+    collageStrictBorderOnly: Boolean(project.collageStrictBorderOnly),
+    collageInsetPx:
+      typeof project.collageInsetPx === 'number' && Number.isFinite(project.collageInsetPx)
+        ? Math.max(0, Math.min(40, Math.round(project.collageInsetPx)))
+        : 0,
     collageSensitivity: safeSensitivity,
     collageTargetCount: safeTargetCount,
     collageGrid: stripUndefinedDeep(
       project.collageGrid ?? { rows: 2, cols: 2, outerMarginPx: 0, gapPx: 0 },
     ),
-    collageCutRects: stripUndefinedDeep((project.collageCutRects ?? []).slice(0, 120)),
-    cutPanels: stripUndefinedDeep((project.cutPanels ?? []).slice(0, 120)),
-    scenes: stripUndefinedDeep((project.scenes ?? []).slice(0, 120)),
+    collageCutRects: stripUndefinedDeep((project.collageCutRects ?? []).slice(0, 300)),
+    collageCategories: stripUndefinedDeep((project.collageCategories ?? []).slice(0, 30)),
+    cutPanels: stripUndefinedDeep((project.cutPanels ?? []).slice(0, 300)),
+    scenes: stripUndefinedDeep((project.scenes ?? []).slice(0, 300)),
     customVoices: stripUndefinedDeep((project.customVoices ?? []).slice(0, 40)),
     defaultSubtitleStyle: stripUndefinedDeep(
       project.defaultSubtitleStyle ?? { ...DEFAULT_SUBTITLE_STYLE },
@@ -273,6 +291,17 @@ function hydrateProjectFromCloudDoc(
     collageWidth: typeof data.collageWidth === 'number' ? data.collageWidth : null,
     collageHeight: typeof data.collageHeight === 'number' ? data.collageHeight : null,
     collageCropMode: data.collageCropMode === 'grid' ? 'grid' : 'auto',
+    collageBorderColorMode:
+      data.collageBorderColorMode === 'white' ||
+      data.collageBorderColorMode === 'black' ||
+      data.collageBorderColorMode === 'custom'
+        ? data.collageBorderColorMode
+        : 'auto',
+    collageBorderHex:
+      typeof data.collageBorderHex === 'string' ? data.collageBorderHex : '#ffffff',
+    collageStrictBorderOnly: Boolean(data.collageStrictBorderOnly),
+    collageInsetPx:
+      typeof data.collageInsetPx === 'number' ? data.collageInsetPx : 0,
     collageSensitivity:
       typeof data.collageSensitivity === 'number' ? data.collageSensitivity : 60,
     collageTargetCount:
@@ -285,6 +314,9 @@ function hydrateProjectFromCloudDoc(
     },
     collageCutRects: Array.isArray(data.collageCutRects)
       ? (data.collageCutRects as StudioProject['collageCutRects'])
+      : [],
+    collageCategories: Array.isArray(data.collageCategories)
+      ? (data.collageCategories as StudioProject['collageCategories'])
       : [],
     cutPanels: Array.isArray(data.cutPanels)
       ? (data.cutPanels as StudioProject['cutPanels'])

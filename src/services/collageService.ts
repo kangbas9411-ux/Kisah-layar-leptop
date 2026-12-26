@@ -7,11 +7,19 @@ import type {
 import {
   detectCollagePanelsFromImageData,
   type CollageDetectionResult,
+  type DetectCollageOptions,
 } from '../utils/collageDetector';
 import { computeCollageCropRects } from '../utils/collageMath';
 import { createId, formatBytes } from '../utils/format';
 
 const MAX_IMAGE_SIZE_BYTES = 35 * 1024 * 1024; // 35 MB safety guard
+
+export interface CropCollageOptions {
+  categoryId?: string | null;
+  categoryName?: string | null;
+  startOrder?: number;
+  outputTarget?: { width: number; height: number; fit?: 'cover' | 'contain' } | null;
+}
 
 export function validateImageFile(file: File): string | null {
   if (!file.type.startsWith('image/')) {
@@ -52,7 +60,7 @@ export async function probeImageDimensions(
   };
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mimeType = 'image/png', quality = 0.94): Promise<Blob> {
+function canvasToBlob(canvas: HTMLCanvasElement, mimeType = 'image/jpeg', quality = 0.94): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
@@ -71,12 +79,14 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType = 'image/png', quality
 export async function detectCollagePanelsFromBlob(
   collageBlob: Blob,
   sensitivity = 60,
+  options?: DetectCollageOptions,
 ): Promise<CollageDetectionResult> {
   const img = await loadImageElementFromBlob(collageBlob);
   const origW = img.naturalWidth || img.width;
   const origH = img.naturalHeight || img.height;
 
-  const maxAnalysisDim = 1600;
+  // Higher analysis resolution keeps thin 1-3px white divider lines razor-sharp
+  const maxAnalysisDim = 2400;
   const scale = Math.min(1, maxAnalysisDim / Math.max(origW, origH));
   const workW = Math.max(1, Math.round(origW * scale));
   const workH = Math.max(1, Math.round(origH * scale));
@@ -89,6 +99,8 @@ export async function detectCollagePanelsFromBlob(
     throw new Error('Konteks Canvas 2D tidak tersedia untuk analisis kolase.');
   }
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, workW, workH);
   const imageData = ctx.getImageData(0, 0, workW, workH);
 
@@ -99,6 +111,7 @@ export async function detectCollagePanelsFromBlob(
     sensitivity,
     origW,
     origH,
+    options,
   );
 }
 
@@ -106,6 +119,7 @@ export async function cropCollageByRects(
   projectId: string,
   collageBlob: Blob,
   rects: CollageCutRect[],
+  options?: CropCollageOptions,
 ): Promise<{ panels: CutPanelItem[]; blobs: MediaBlobRecord[] }> {
   const img = await loadImageElementFromBlob(collageBlob);
   const srcWidth = img.naturalWidth || img.width;
@@ -113,6 +127,8 @@ export async function cropCollageByRects(
 
   const panels: CutPanelItem[] = [];
   const blobs: MediaBlobRecord[] = [];
+  const startOrder = options?.startOrder ?? 0;
+  const outputTarget = options?.outputTarget ?? null;
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -127,21 +143,65 @@ export async function cropCollageByRects(
     const safeW = Math.max(1, Math.min(srcWidth - safeX, Math.round(rect.width)));
     const safeH = Math.max(1, Math.min(srcHeight - safeY, Math.round(rect.height)));
 
-    canvas.width = safeW;
-    canvas.height = safeH;
-    ctx.clearRect(0, 0, safeW, safeH);
-    ctx.drawImage(img, safeX, safeY, safeW, safeH, 0, 0, safeW, safeH);
+    let outW = safeW;
+    let outH = safeH;
 
-    const panelBlob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+    if (outputTarget && outputTarget.width >= 32 && outputTarget.height >= 32) {
+      outW = Math.round(outputTarget.width);
+      outH = Math.round(outputTarget.height);
+      canvas.width = outW;
+      canvas.height = outH;
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, outW, outH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      if (outputTarget.fit === 'contain') {
+        const scale = Math.min(outW / safeW, outH / safeH);
+        const dw = Math.round(safeW * scale);
+        const dh = Math.round(safeH * scale);
+        const dx = Math.round((outW - dw) / 2);
+        const dy = Math.round((outH - dh) / 2);
+        ctx.drawImage(img, safeX, safeY, safeW, safeH, dx, dy, dw, dh);
+      } else {
+        // Cover-fit exact pixel output (e.g. 640×450 or 1280×720) centered cleanly
+        const srcRatio = safeW / safeH;
+        const dstRatio = outW / outH;
+        let sx = safeX;
+        let sy = safeY;
+        let sw = safeW;
+        let sh = safeH;
+        if (srcRatio > dstRatio) {
+          sw = Math.round(safeH * dstRatio);
+          sx = Math.round(safeX + (safeW - sw) / 2);
+        } else if (srcRatio < dstRatio) {
+          sh = Math.round(safeW / dstRatio);
+          sy = Math.round(safeY + (safeH - sh) / 2);
+        }
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+      }
+    } else {
+      canvas.width = outW;
+      canvas.height = outH;
+      ctx.clearRect(0, 0, outW, outH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, safeX, safeY, safeW, safeH, 0, 0, outW, outH);
+    }
+
+    const panelBlob = await canvasToBlob(canvas, 'image/jpeg', 0.94);
     const blobId = createId('panelblob');
     const panelId = createId('panel');
+    const labelPrefix = options?.categoryName
+      ? `${options.categoryName.replace(/[^a-zA-Z0-9_-]+/g, '_')}_`
+      : '';
 
     blobs.push({
       id: blobId,
       projectId,
       kind: 'panel',
       mimeType: panelBlob.type || 'image/jpeg',
-      name: `Panel_${String(i + 1).padStart(2, '0')}.jpg`,
+      name: `${labelPrefix}Panel_${String(startOrder + i + 1).padStart(2, '0')}.jpg`,
       size: panelBlob.size,
       blob: panelBlob,
       createdAt: Date.now(),
@@ -149,12 +209,14 @@ export async function cropCollageByRects(
 
     panels.push({
       id: panelId,
-      order: i,
+      order: startOrder + i,
       blobId,
-      width: safeW,
-      height: safeH,
+      width: outW,
+      height: outH,
       byteSize: panelBlob.size,
       assignedSceneId: null,
+      categoryId: options?.categoryId ?? null,
+      categoryName: options?.categoryName ?? null,
     });
   }
 
@@ -165,6 +227,7 @@ export async function cropCollageIntoPanels(
   projectId: string,
   collageBlob: Blob,
   gridConfig: CollageGridConfig,
+  options?: CropCollageOptions,
 ): Promise<{ panels: CutPanelItem[]; blobs: MediaBlobRecord[] }> {
   const dims = await probeImageDimensions(collageBlob);
   const rawRects = computeCollageCropRects(dims.width, dims.height, gridConfig);
@@ -172,5 +235,5 @@ export async function cropCollageIntoPanels(
     id: createId('rect'),
     ...r,
   }));
-  return cropCollageByRects(projectId, collageBlob, cutRects);
+  return cropCollageByRects(projectId, collageBlob, cutRects, options);
 }
