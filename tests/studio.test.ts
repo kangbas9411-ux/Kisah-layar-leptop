@@ -55,6 +55,7 @@ import {
   connectYouTubeTokenWeb,
   disconnectYouTubeAccountWeb,
   formatScheduledPublishIso,
+  getWebOAuthRedirectConfig,
   selectYouTubeAccountWeb,
   validateScheduledPublishTime,
 } from '../src/services/webSocialService';
@@ -1823,6 +1824,21 @@ describe('Judul YouTube Pintar & Hook Thumbnail 3D', () => {
     expect(validateScheduledPublishTime('2026-12-28T10:00:00.000Z', now)).toBeNull();
     expect(validateScheduledPublishTime('2026-12-27T12:00:30.000Z', now)).toBeTruthy();
     expect(validateScheduledPublishTime(null, now)).toBeTruthy();
+  });
+
+  it('menormalisasi Authorized JavaScript origin dan redirect URI Web OAuth agar bebas mismatch', () => {
+    expect(
+      getWebOAuthRedirectConfig('https://kisah-layar-laptop.kangbas9411.workers.dev///'),
+    ).toEqual({
+      origin: 'https://kisah-layar-laptop.kangbas9411.workers.dev',
+      redirectUri: 'https://kisah-layar-laptop.kangbas9411.workers.dev/',
+    });
+    expect(
+      getWebOAuthRedirectConfig('https://kisah-layar-laptop.kangbas9411.workers.dev'),
+    ).toEqual({
+      origin: 'https://kisah-layar-laptop.kangbas9411.workers.dev',
+      redirectUri: 'https://kisah-layar-laptop.kangbas9411.workers.dev/',
+    });
   });
 });
 

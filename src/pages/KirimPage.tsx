@@ -62,6 +62,7 @@ import {
 import {
   formatScheduledPublishIso,
   getPlatformUploadPageUrl,
+  getWebOAuthRedirectConfig,
   validateScheduledPublishTime,
 } from '../services/webSocialService';
 import {
@@ -735,6 +736,8 @@ export const KirimPage: React.FC<KirimPageProps> = ({
   const appPackageName = accountStatus.appInfo?.packageName || 'com.aistudio.applet.rikchq';
   const appSigningSha1 =
     accountStatus.appInfo?.sha1 || '58:99:B0:78:0F:76:5A:05:1D:92:62:51:12:45:F6:B7:18:D1:51:4B';
+  const isNativeSocial = isNativeSocialBridgePresent();
+  const webOauthConfig = useMemo(() => getWebOAuthRedirectConfig(), []);
   const activePlatformLabel =
     platform === 'facebook'
       ? 'Facebook'
@@ -1473,19 +1476,59 @@ export const KirimPage: React.FC<KirimPageProps> = ({
             <div className="alert-banner alert-info" style={{ flexDirection: 'column', gap: 6, fontSize: '0.78rem' }}>
               {isYouTube ? (
                 <>
-                  <strong>Cara paling simpel menghubungkan {activeYtLabel} (Browser OAuth):</strong>
+                  <strong>
+                    Cara menghubungkan {activeYtLabel}{' '}
+                    {isNativeSocial ? '(Android APK)' : '(Browser Laptop / Web)'}:
+                  </strong>
                   <div>
                     1. Aktifkan <strong>YouTube Data API v3</strong> di Google Cloud Console.
                   </div>
-                  <div>
-                    2. Di <strong>Clients / Credentials</strong>, pilih tipe <strong>Desktop app</strong> (<em>tanpa perlu Package name atau SHA-1</em>), lalu salin <strong>Client ID</strong> &amp; <strong>Client secret</strong> (<code>GOCSPX-...</code>).
-                  </div>
-                  <div>
-                    3. <strong>Multi-Akun:</strong> Di menu <strong>Audience</strong>, klik <strong>Publish app</strong> (atau isi email di <strong>Test users</strong>), lalu tekan <strong>Simpan Kunci</strong> &amp; <strong>Login &amp; Integrasikan</strong>.
-                  </div>
-                  <div>
-                    4. <strong>Jika memakai tipe Android:</strong> isi Package name <code>{appPackageName}</code>, SHA-1 <code>{appSigningSha1}</code>, dan centang <em>Enable custom URI scheme</em> di Advanced settings.
-                  </div>
+                  {isNativeSocial ? (
+                    <>
+                      <div>
+                        2. Di <strong>Clients / Credentials</strong>, pilih tipe{' '}
+                        <strong>Desktop app</strong> (<em>tanpa perlu Package name atau SHA-1</em>),
+                        lalu salin <strong>Client ID</strong> &amp; <strong>Client secret</strong> (
+                        <code>GOCSPX-...</code>).
+                      </div>
+                      <div>
+                        3. <strong>Multi-Akun:</strong> Di menu <strong>Audience</strong>, klik{' '}
+                        <strong>Publish app</strong> (atau isi email di <strong>Test users</strong>
+                        ), lalu tekan <strong>Simpan Kunci</strong> &amp;{' '}
+                        <strong>Login &amp; Integrasikan</strong>.
+                      </div>
+                      <div>
+                        4. <strong>Jika memakai tipe Android:</strong> isi Package name{' '}
+                        <code>{appPackageName}</code>, SHA-1 <code>{appSigningSha1}</code>, dan
+                        centang <em>Enable custom URI scheme</em> di Advanced settings.
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        2. Di <strong>Clients / Credentials</strong>, pilih tipe{' '}
+                        <strong>Web application</strong> (<em>bukan Desktop app</em>).{' '}
+                        <strong>Client Secret tidak diperlukan</strong> di browser laptop.
+                      </div>
+                      <div>
+                        3. Isi <strong>Authorized JavaScript origins</strong>:{' '}
+                        <code style={{ wordBreak: 'break-all' }}>{webOauthConfig.origin}</code>{' '}
+                        (tanpa <code>/</code> di akhir).
+                      </div>
+                      <div>
+                        4. Isi <strong>Authorized redirect URIs</strong>:{' '}
+                        <code style={{ wordBreak: 'break-all' }}>{webOauthConfig.redirectUri}</code>{' '}
+                        (wajib ada <code>/</code> di akhir), lalu klik <strong>Save</strong> dan
+                        tunggu 1–2 menit.
+                      </div>
+                      <div>
+                        5. <strong>Multi-Akun:</strong> Jika status aplikasi masih{' '}
+                        <em>Testing</em>, tambahkan semua email akun YouTube di menu{' '}
+                        <strong>OAuth consent screen / Audience → Test users</strong> (atau klik{' '}
+                        <strong>Publish app</strong>).
+                      </div>
+                    </>
+                  )}
                   <div className="row-wrap" style={{ gap: 6, marginTop: 2 }}>
                     <button
                       type="button"
@@ -1819,94 +1862,216 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                 </div>
               )}
 
-              <div className="field-group" style={{ gap: 4 }}>
-                <span className="field-label" style={{ fontSize: '0.74rem' }}>
-                  Tipe OAuth Client ID di Google Cloud
-                </span>
-                <div className="segmented-pills" style={{ paddingBottom: 0 }}>
-                  <button
-                    type="button"
-                    className={`scene-chip ${activeYtOauthType === 'desktop' ? 'active' : ''}`}
-                    style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.74rem' }}
-                    onClick={() =>
-                      setYtOauthTypes((prev) => ({ ...prev, [ytTarget]: 'desktop' }))
-                    }
-                  >
-                    Desktop App (Simpel • Tanpa SHA-1)
-                  </button>
-                  <button
-                    type="button"
-                    className={`scene-chip ${activeYtOauthType === 'android' ? 'active' : ''}`}
-                    style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.74rem' }}
-                    onClick={() =>
-                      setYtOauthTypes((prev) => ({ ...prev, [ytTarget]: 'android' }))
-                    }
-                  >
-                    Android APK (Package + SHA-1)
-                  </button>
-                </div>
-              </div>
-
-              {activeYtOauthType === 'android' && (
+              {!isNativeSocial ? (
                 <div
                   className="alert-banner alert-info"
-                  style={{ flexDirection: 'column', gap: 6, fontSize: '0.74rem' }}
+                  style={{ flexDirection: 'column', gap: 8, fontSize: '0.75rem' }}
                 >
+                  <strong>
+                    Wajib Pakai Tipe &quot;Web application&quot; (Supaya Tidak Error 400
+                    redirect_uri_mismatch)
+                  </strong>
+                  <div style={{ color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                    <strong>Desktop App</strong> tidak bisa dipakai di browser laptop/Cloudflare.
+                    Buat atau edit OAuth Client ID bertipe <strong>Web application</strong> di
+                    Google Cloud Console, lalu tempel persis dua alamat di bawah ini:
+                  </div>
+
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 8,
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'rgba(15, 23, 42, 0.55)',
+                      border: '1px solid rgba(103, 232, 249, 0.25)',
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <strong>Package name:</strong>{' '}
-                      <code style={{ wordBreak: 'break-all' }}>{appPackageName}</code>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '0.68rem', color: '#67e8f9', fontWeight: 700 }}>
+                        Authorized JavaScript origins (tanpa / di akhir)
+                      </div>
+                      <code style={{ wordBreak: 'break-all', fontSize: '0.72rem' }}>
+                        {webOauthConfig.origin}
+                      </code>
                     </div>
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost"
-                      style={{ minHeight: 32, padding: '2px 8px', flexShrink: 0 }}
-                      onClick={() => void copyTextToClipboard('Package name', appPackageName)}
+                      style={{ minHeight: 34, padding: '2px 8px', flexShrink: 0 }}
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          'Authorized JavaScript origin',
+                          webOauthConfig.origin,
+                        )
+                      }
                     >
                       <Copy size={13} />
                       <span>Salin</span>
                     </button>
                   </div>
+
                   <div
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: 8,
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'rgba(15, 23, 42, 0.55)',
+                      border: '1px solid rgba(251, 191, 36, 0.3)',
                     }}
                   >
-                    <div style={{ minWidth: 0 }}>
-                      <strong>SHA-1 APK:</strong>{' '}
-                      <code style={{ wordBreak: 'break-all' }}>{appSigningSha1}</code>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '0.68rem', color: '#fde68a', fontWeight: 700 }}>
+                        Authorized redirect URIs (wajib ada / di akhir)
+                      </div>
+                      <code style={{ wordBreak: 'break-all', fontSize: '0.72rem' }}>
+                        {webOauthConfig.redirectUri}
+                      </code>
                     </div>
                     <button
                       type="button"
                       className="btn btn-sm btn-ghost"
-                      style={{ minHeight: 32, padding: '2px 8px', flexShrink: 0 }}
-                      onClick={() => void copyTextToClipboard('SHA-1 APK', appSigningSha1)}
+                      style={{ minHeight: 34, padding: '2px 8px', flexShrink: 0 }}
+                      onClick={() =>
+                        void copyTextToClipboard(
+                          'Authorized redirect URI',
+                          webOauthConfig.redirectUri,
+                        )
+                      }
                     >
                       <Copy size={13} />
                       <span>Salin</span>
                     </button>
                   </div>
-                  <div style={{ color: 'var(--text-secondary)' }}>
-                    Aktifkan <strong>Enable custom URI scheme</strong> di Advanced settings client Android agar redirect kembali ke aplikasi.
+
+                  <div style={{ color: 'var(--text-secondary)', fontSize: '0.71rem', lineHeight: 1.4 }}>
+                    Setelah klik <strong>Save</strong> di Google Cloud, tunggu 1–2 menit. Jika
+                    status aplikasi masih <em>Testing</em>, tambahkan email akun YouTube Anda di{' '}
+                    <strong>Test users</strong>.
+                  </div>
+
+                  <div className="row-wrap" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-cyan"
+                      onClick={() => openExternalUrl(YT_CREDENTIALS_URL)}
+                    >
+                      <ExternalLink size={13} />
+                      <span>Buka Credentials</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => openExternalUrl(YT_CONSENT_URL)}
+                    >
+                      <ExternalLink size={13} />
+                      <span>Buka Test Users</span>
+                    </button>
                   </div>
                 </div>
+              ) : (
+                <>
+                  <div className="field-group" style={{ gap: 4 }}>
+                    <span className="field-label" style={{ fontSize: '0.74rem' }}>
+                      Tipe OAuth Client ID di Google Cloud
+                    </span>
+                    <div className="segmented-pills" style={{ paddingBottom: 0 }}>
+                      <button
+                        type="button"
+                        className={`scene-chip ${activeYtOauthType === 'desktop' ? 'active' : ''}`}
+                        style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.74rem' }}
+                        onClick={() =>
+                          setYtOauthTypes((prev) => ({ ...prev, [ytTarget]: 'desktop' }))
+                        }
+                      >
+                        Desktop App (Simpel • Tanpa SHA-1)
+                      </button>
+                      <button
+                        type="button"
+                        className={`scene-chip ${activeYtOauthType === 'android' ? 'active' : ''}`}
+                        style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.74rem' }}
+                        onClick={() =>
+                          setYtOauthTypes((prev) => ({ ...prev, [ytTarget]: 'android' }))
+                        }
+                      >
+                        Android APK (Package + SHA-1)
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeYtOauthType === 'android' && (
+                    <div
+                      className="alert-banner alert-info"
+                      style={{ flexDirection: 'column', gap: 6, fontSize: '0.74rem' }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <strong>Package name:</strong>{' '}
+                          <code style={{ wordBreak: 'break-all' }}>{appPackageName}</code>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          style={{ minHeight: 32, padding: '2px 8px', flexShrink: 0 }}
+                          onClick={() => void copyTextToClipboard('Package name', appPackageName)}
+                        >
+                          <Copy size={13} />
+                          <span>Salin</span>
+                        </button>
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          <strong>SHA-1 APK:</strong>{' '}
+                          <code style={{ wordBreak: 'break-all' }}>{appSigningSha1}</code>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          style={{ minHeight: 32, padding: '2px 8px', flexShrink: 0 }}
+                          onClick={() => void copyTextToClipboard('SHA-1 APK', appSigningSha1)}
+                        >
+                          <Copy size={13} />
+                          <span>Salin</span>
+                        </button>
+                      </div>
+                      <div style={{ color: 'var(--text-secondary)' }}>
+                        Aktifkan <strong>Enable custom URI scheme</strong> di Advanced settings client
+                        Android agar redirect kembali ke aplikasi.
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               <div className="field-group">
                 <label className="field-label" htmlFor={`yt-client-id-${ytTarget}`}>
                   <span>
                     Google OAuth Client ID (
-                    {activeYtOauthType === 'android' ? 'Android' : 'Desktop App'})
+                    {!isNativeSocial
+                      ? 'Web application'
+                      : activeYtOauthType === 'android'
+                        ? 'Android'
+                        : 'Desktop App'}
+                    )
                   </span>
                 </label>
                 <input
@@ -1921,44 +2086,62 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                 />
               </div>
 
-              {activeYtOauthType === 'desktop' && (
-                <div className="field-group">
-                  <label className="field-label" htmlFor={`yt-client-secret-${ytTarget}`}>
-                    <span>Google OAuth Client Secret (Desktop App)</span>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-ghost"
-                      style={{ minHeight: 28, padding: '2px 6px' }}
-                      onClick={() =>
-                        setRevealSecretMap((prev) => ({
-                          ...prev,
-                          [`${ytTarget}_secret`]: !prev[`${ytTarget}_secret`],
-                        }))
-                      }
-                      aria-label="Tampilkan atau sembunyikan Client Secret"
-                    >
-                      {revealSecretMap[`${ytTarget}_secret`] ? (
-                        <EyeOff size={14} />
-                      ) : (
-                        <Eye size={14} />
-                      )}
-                    </button>
-                  </label>
-                  <input
-                    id={`yt-client-secret-${ytTarget}`}
-                    type={revealSecretMap[`${ytTarget}_secret`] ? 'text' : 'password'}
-                    className="input-control"
-                    placeholder={
-                      activeYtStatus.hasClientSecret
-                        ? 'Sudah tersimpan (kosongkan jika tetap)'
-                        : 'GOCSPX-...'
-                    }
-                    value={activeYtClientSecret}
-                    onChange={(e) =>
-                      setYtClientSecrets((prev) => ({ ...prev, [ytTarget]: e.target.value }))
-                    }
-                  />
+              {!isNativeSocial ? (
+                <div
+                  style={{
+                    fontSize: '0.72rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.4,
+                    padding: '6px 8px',
+                    borderRadius: 8,
+                    background: 'rgba(16, 185, 129, 0.08)',
+                    border: '1px solid rgba(16, 185, 129, 0.2)',
+                  }}
+                >
+                  <strong>Client Secret tidak diperlukan</strong> di browser laptop — cukup
+                  masukkan Client ID bertipe <strong>Web application</strong> di atas lalu tekan{' '}
+                  <strong>Login &amp; Integrasikan</strong>.
                 </div>
+              ) : (
+                activeYtOauthType === 'desktop' && (
+                  <div className="field-group">
+                    <label className="field-label" htmlFor={`yt-client-secret-${ytTarget}`}>
+                      <span>Google OAuth Client Secret (Desktop App)</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        style={{ minHeight: 28, padding: '2px 6px' }}
+                        onClick={() =>
+                          setRevealSecretMap((prev) => ({
+                            ...prev,
+                            [`${ytTarget}_secret`]: !prev[`${ytTarget}_secret`],
+                          }))
+                        }
+                        aria-label="Tampilkan atau sembunyikan Client Secret"
+                      >
+                        {revealSecretMap[`${ytTarget}_secret`] ? (
+                          <EyeOff size={14} />
+                        ) : (
+                          <Eye size={14} />
+                        )}
+                      </button>
+                    </label>
+                    <input
+                      id={`yt-client-secret-${ytTarget}`}
+                      type={revealSecretMap[`${ytTarget}_secret`] ? 'text' : 'password'}
+                      className="input-control"
+                      placeholder={
+                        activeYtStatus.hasClientSecret
+                          ? 'Sudah tersimpan (kosongkan jika tetap)'
+                          : 'GOCSPX-...'
+                      }
+                      value={activeYtClientSecret}
+                      onChange={(e) =>
+                        setYtClientSecrets((prev) => ({ ...prev, [ytTarget]: e.target.value }))
+                      }
+                    />
+                  </div>
+                )
               )}
 
               {clientIdLooksLikeUrl && (

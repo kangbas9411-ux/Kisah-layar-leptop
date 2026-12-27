@@ -320,9 +320,28 @@ export async function connectYouTubeTokenWeb(params: {
   return overlayWebSocialState(params.baseStatus);
 }
 
+export function getWebOAuthRedirectConfig(originOverride?: string): {
+  origin: string;
+  redirectUri: string;
+} {
+  const rawOrigin =
+    originOverride !== undefined
+      ? originOverride
+      : typeof window !== 'undefined'
+        ? window.location.origin
+        : '';
+  const origin = rawOrigin.trim().replace(/\/+$/, '');
+  return {
+    origin,
+    redirectUri: origin ? `${origin}/` : '/',
+  };
+}
+
 /**
  * Starts a standard browser OAuth 2.0 popup flow using Google's OAuth 2.0 endpoint
- * for laptop web desktop usage. Supports implicit token flow when redirect URI is same-origin.
+ * for laptop web desktop usage. Uses implicit token flow with a single stable
+ * same-origin redirect URI (`${origin}/`) so Google Cloud Console Web application
+ * clients match reliably on SPA/Cloudflare deployments.
  */
 export async function startYouTubeWebOAuthPopup(params: {
   clientId: string;
@@ -332,10 +351,10 @@ export async function startYouTubeWebOAuthPopup(params: {
 }): Promise<SocialAccountStatus> {
   const cid = params.clientId.trim();
   if (!cid) {
-    throw new Error('Isi Google OAuth Client ID terlebih dahulu.');
+    throw new Error('Isi Google OAuth Client ID (tipe Web application) terlebih dahulu.');
   }
 
-  const redirectUri = `${window.location.origin}${window.location.pathname}`;
+  const { origin, redirectUri } = getWebOAuthRedirectConfig();
   const stateNonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const scope = [
     'https://www.googleapis.com/auth/youtube.upload',
@@ -373,7 +392,11 @@ export async function startYouTubeWebOAuthPopup(params: {
     const timer = window.setInterval(() => {
       if (popup.closed) {
         window.clearInterval(timer);
-        reject(new Error('Jendela login Google ditutup sebelum selesai.'));
+        reject(
+          new Error(
+            `Jendela login Google ditutup sebelum selesai. Jika muncul Error 400 redirect_uri_mismatch, pastikan Client ID bertipe Web application dan Authorized redirect URI diisi persis: ${redirectUri} (lalu tunggu 1–2 menit setelah klik Save).`,
+          ),
+        );
         return;
       }
       if (Date.now() - startedAt > 180_000) {
@@ -388,7 +411,7 @@ export async function startYouTubeWebOAuthPopup(params: {
       }
       try {
         const href = popup.location.href;
-        if (href && href.startsWith(window.location.origin)) {
+        if (href && origin && href.startsWith(origin)) {
           const hash = popup.location.hash.replace(/^#/, '');
           const search = popup.location.search.replace(/^\?/, '');
           const hashParams = new URLSearchParams(hash);
@@ -399,7 +422,24 @@ export async function startYouTubeWebOAuthPopup(params: {
           if (err) {
             window.clearInterval(timer);
             popup.close();
-            reject(new Error(`Login Google dibatalkan: ${stripHtmlTags(err)}`));
+            const cleanErr = stripHtmlTags(err);
+            if (cleanErr === 'access_denied') {
+              reject(
+                new Error(
+                  'Akses ditolak Google (access_denied). Jika aplikasi masih mode Testing, tambahkan email akun YouTube Anda di Google Cloud Console → OAuth consent screen → Test users (atau klik Publish app).',
+                ),
+              );
+              return;
+            }
+            if (cleanErr === 'redirect_uri_mismatch') {
+              reject(
+                new Error(
+                  `Error redirect_uri_mismatch: pastikan Client ID bertipe Web application dan tambahkan Authorized redirect URI persis: ${redirectUri}`,
+                ),
+              );
+              return;
+            }
+            reject(new Error(`Login Google dibatalkan: ${cleanErr}`));
             return;
           }
           if (accessToken) {
@@ -417,13 +457,13 @@ export async function startYouTubeWebOAuthPopup(params: {
       } catch {
         // Cross-origin while still on accounts.google.com — expected
       }
-    }, 350);
+    }, 250);
   });
 
   return connectYouTubeTokenWeb({
     accessToken: tokenFromPopup,
     clientId: cid,
-    clientSecret: params.clientSecret,
+    clientSecret: undefined,
     targetPlatform: params.targetPlatform,
     baseStatus: params.baseStatus,
   });
