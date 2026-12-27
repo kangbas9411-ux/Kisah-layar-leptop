@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Cloud,
   CloudOff,
   FolderKanban,
+  KeyRound,
   LogIn,
   LogOut,
   Mic,
@@ -22,6 +23,11 @@ import {
 } from '../services/aiStudioBridge';
 import type { CloudSyncState, CloudSyncSummary } from '../services/cloudSyncService';
 import { checkVideoExportCapability } from '../services/videoExportService';
+import {
+  clearStoredUserGeminiApiKey,
+  getStoredUserGeminiApiKey,
+  setStoredUserGeminiApiKey,
+} from '../services/webTtsService';
 
 interface PengaturanPageProps {
   project: StudioProject;
@@ -75,6 +81,8 @@ export const PengaturanPage: React.FC<PengaturanPageProps> = ({
   const geminiReady = isGeminiAiBridgeAvailable();
   const ttsFileReady = isAndroidNativeBridgeAvailable();
   const isSignedIn = Boolean(userEmail || userDisplayName);
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState<string>(() => getStoredUserGeminiApiKey());
+  const [hasGeminiKey, setHasGeminiKey] = useState<boolean>(() => Boolean(getStoredUserGeminiApiKey()));
 
   return (
     <div className="page-stack">
@@ -282,6 +290,59 @@ export const PengaturanPage: React.FC<PengaturanPageProps> = ({
                 <span>Tes Suara Narator</span>
               </button>
             </div>
+
+            {!ttsFileReady && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <KeyRound size={13} color={hasGeminiKey ? '#4ade80' : '#fbbf24'} />
+                  <span>
+                    {hasGeminiKey
+                      ? 'Kunci Gemini AI browser aktif (suara WAV 12 karakter aktif di semua domain).'
+                      : 'Opsional: tempel Kunci Gemini AI gratis agar 12 suara AI bekerja langsung di domain Cloudflare tanpa blokir App Check.'}
+                  </span>
+                </span>
+                <div className="row-wrap" style={{ gap: 6 }}>
+                  <input
+                    type="password"
+                    className="input-control"
+                    style={{ flex: '1 1 200px', fontSize: '0.8rem', padding: '7px 10px' }}
+                    placeholder="AIza... (hanya disimpan di browser laptop ini)"
+                    value={geminiKeyDraft}
+                    onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      const trimmed = geminiKeyDraft.trim();
+                      if (!trimmed) {
+                        onNotify('warning', 'Masukkan Kunci Gemini AI terlebih dahulu');
+                        return;
+                      }
+                      setStoredUserGeminiApiKey(trimmed);
+                      setHasGeminiKey(true);
+                      onNotify('success', 'Kunci Gemini AI disimpan di browser ini');
+                    }}
+                  >
+                    <span>Simpan</span>
+                  </button>
+                  {hasGeminiKey && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => {
+                        clearStoredUserGeminiApiKey();
+                        setGeminiKeyDraft('');
+                        setHasGeminiKey(false);
+                        onNotify('info', 'Kunci Gemini AI dihapus');
+                      }}
+                    >
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="scene-card-item">

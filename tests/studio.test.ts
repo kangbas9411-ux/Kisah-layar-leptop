@@ -43,6 +43,7 @@ import {
 import { getSynthesizedMusicWavBlob } from '../src/services/musicSynthService';
 import { detectAudioFormatBadge } from '../src/services/audioService';
 import { resamplePcm16Mono, wrapPcm16AsWavBytes } from '../src/services/webTtsService';
+import { splitIndonesianTextForTts } from '../worker/ttsHandler';
 import { INDONESIAN_VOICE_PRESETS } from '../src/utils/indonesianVoices';
 import { renderSceneFrame } from '../src/services/videoCanvasRenderer';
 import {
@@ -1590,6 +1591,17 @@ describe('Konversi PCM ke WAV untuk Web Gemini TTS (webTtsService)', () => {
     const faster = resamplePcm16Mono(pcm, 1.25);
     expect(faster.byteLength % 2).toBe(0);
     expect(faster.byteLength / 2).toBe(Math.round(sampleCount / 1.25));
+  });
+
+  it('memecah narasi Indonesia panjang per kalimat tanpa memotong kata', () => {
+    const longStory =
+      'Di langit yang diam, ada rahasia besar yang tidak pernah diketahui oleh manusia. Angin malam berhembus pelan melewati lembah sunyi di balik pegunungan tua. Satu per satu bintang mulai bersinar terang menandakan perjalanan panjang akhirnya dimulai.';
+    const chunks = splitIndonesianTextForTts(longStory, 100);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(100);
+    }
+    expect(chunks.join(' ')).toBe(longStory);
   });
 });
 

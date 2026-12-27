@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  KeyRound,
   Mic,
   Music,
   RefreshCw,
@@ -40,6 +41,12 @@ import {
   getMediaBlobFromDb,
   saveMediaBlobToDb,
 } from '../services/projectDb';
+import { isAndroidNativeBridgeAvailable } from '../services/aiStudioBridge';
+import {
+  clearStoredUserGeminiApiKey,
+  getStoredUserGeminiApiKey,
+  setStoredUserGeminiApiKey,
+} from '../services/webTtsService';
 import { KolasePage } from '../pages/KolasePage';
 import { createId, formatBytes, formatDuration } from '../utils/format';
 import {
@@ -129,6 +136,9 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
   const [voiceFilter, setVoiceFilter] = useState<'all' | 'id' | 'wav' | 'mp3' | 'custom'>('all');
   const [customSamplePlaying, setCustomSamplePlaying] = useState(false);
   const [sceneCountDraft, setSceneCountDraft] = useState<string>(String(project.scenes.length));
+  const [showKeyForm, setShowKeyForm] = useState(false);
+  const [hasGeminiKey, setHasGeminiKey] = useState<boolean>(() => Boolean(getStoredUserGeminiApiKey()));
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState<string>(() => getStoredUserGeminiApiKey());
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
@@ -873,9 +883,98 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
                       </span>
                     </button>
                   )}
+                  {!isAndroidNativeBridgeAvailable() && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${hasGeminiKey ? '' : 'btn-gold'}`}
+                      onClick={() => setShowKeyForm((prev) => !prev)}
+                    >
+                      <KeyRound size={13} />
+                      <span>{hasGeminiKey ? 'Kunci AI Aktif' : 'Atur Kunci AI'}</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>
+
+            {!isAndroidNativeBridgeAvailable() && showKeyForm && (
+              <div
+                style={{
+                  borderTop: '1px solid rgba(148, 163, 184, 0.2)',
+                  paddingTop: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                  Jika suara AI dibatasi di domain browser ini, masukkan Kunci Gemini AI gratis dari{' '}
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: '#22d3ee', textDecoration: 'underline' }}
+                  >
+                    aistudio.google.com/apikey
+                  </a>
+                  . Kunci hanya disimpan lokal di laptop Anda.
+                </span>
+                <div className="row-wrap" style={{ gap: 6 }}>
+                  <input
+                    type="password"
+                    className="input-control"
+                    style={{ flex: '1 1 200px', minWidth: 160, fontSize: '0.8rem', padding: '7px 10px' }}
+                    placeholder="Tempel AIza... di sini"
+                    value={geminiKeyDraft}
+                    onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      const trimmed = geminiKeyDraft.trim();
+                      if (!trimmed) {
+                        onNotify('warning', 'Masukkan Kunci Gemini AI terlebih dahulu');
+                        return;
+                      }
+                      setStoredUserGeminiApiKey(trimmed);
+                      setHasGeminiKey(true);
+                      setShowKeyForm(false);
+                      onNotify(
+                        'success',
+                        'Kunci Gemini AI tersimpan!',
+                        'Semua 12 suara Indonesia AI siap dipakai langsung di browser ini.',
+                      );
+                      if (onSynthesizeAllVoices && textScenes.length > 0) {
+                        void onSynthesizeAllVoices(
+                          project.scenes,
+                          project.voicePreference,
+                          { onlyMissing: missingAudioCount > 0 },
+                        );
+                      }
+                    }}
+                  >
+                    <Check size={13} />
+                    <span>Simpan &amp; Isi</span>
+                  </button>
+                  {hasGeminiKey && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => {
+                        clearStoredUserGeminiApiKey();
+                        setGeminiKeyDraft('');
+                        setHasGeminiKey(false);
+                        onNotify('info', 'Kunci Gemini AI dihapus dari browser ini');
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>Hapus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

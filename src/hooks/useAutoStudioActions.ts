@@ -11,7 +11,7 @@ import {
 } from '../services/aiStudioBridge';
 import { getMediaBlobFromDb, saveMediaBlobToDb } from '../services/projectDb';
 import {
-  isWebGeminiTtsTemporarilyBlocked,
+  isAllWebTtsBlocked,
   synthesizeWebSpeechAudioWav,
 } from '../services/webTtsService';
 import { createId, formatBytes } from '../utils/format';
@@ -93,6 +93,7 @@ async function synthesizeVoiceAudioUnified(params: {
     text: params.text,
     geminiVoice: params.geminiVoice,
     rate: params.rate,
+    pitch: params.pitch,
     languageCode: 'id-ID',
   });
 }
@@ -358,7 +359,7 @@ export function useAutoStudioActions(params: {
             successCount += 1;
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Gagal membuat suara.';
-            if (!isNative && isWebGeminiTtsTemporarilyBlocked()) {
+            if (!isNative && isAllWebTtsBlocked()) {
               stoppedByError = msg;
               break;
             }
@@ -516,7 +517,7 @@ export function useAutoStudioActions(params: {
               );
               syncedOthers += 1;
             } catch {
-              if (!isNative && isWebGeminiTtsTemporarilyBlocked()) {
+              if (!isNative && isAllWebTtsBlocked()) {
                 break;
               }
             }
