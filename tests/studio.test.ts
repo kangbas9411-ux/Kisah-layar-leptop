@@ -51,6 +51,12 @@ import {
   estimateNarrationDurationSec,
   resolveEffectiveSceneDurationSec,
 } from '../src/utils/sceneDuration';
+import {
+  connectYouTubeTokenWeb,
+  disconnectYouTubeAccountWeb,
+  selectYouTubeAccountWeb,
+} from '../src/services/webSocialService';
+import { DEFAULT_SOCIAL_STATUS } from '../src/services/aiStudioBridge';
 import { parseVisionAssignmentsJson } from '../src/services/smartSceneMatcher';
 import { INDONESIAN_VOICE_PRESETS } from '../src/utils/indonesianVoices';
 import { renderSceneFrame } from '../src/services/videoCanvasRenderer';
@@ -1678,5 +1684,80 @@ describe('Pencocokan Pintar Gambar & Durasi Narasi (sceneDuration + smartSceneMa
   });
 });
 
+describe('Ganti Akun YouTube Multi-Channel (webSocialService)', () => {
+  it('menyimpan Akun A dan Akun B sekaligus serta bisa berganti bolak-balik dengan akurat', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as unknown as Record<string, unknown>).window;
+    const prevFetch = globalThis.fetch;
 
+    (globalThis as unknown as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    };
 
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '');
+      const isA = auth.includes('TOKEN_A');
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: isA ? 'UC_CHANNEL_A' : 'UC_CHANNEL_B',
+              snippet: { title: isA ? 'Channel Akun A' : 'Channel Akun B' },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const afterA = await connectYouTubeTokenWeb({
+        accessToken: 'TOKEN_A_VALID_1234567890',
+        clientId: 'client-id.apps.googleusercontent.com',
+        targetPlatform: 'youtube',
+        baseStatus: DEFAULT_SOCIAL_STATUS,
+      });
+      expect(afterA.youtube.connected).toBe(true);
+      expect(afterA.youtube.channelId).toBe('UC_CHANNEL_A');
+      expect(afterA.youtube.accounts).toHaveLength(1);
+
+      const afterB = await connectYouTubeTokenWeb({
+        accessToken: 'TOKEN_B_VALID_1234567890',
+        clientId: 'client-id.apps.googleusercontent.com',
+        targetPlatform: 'youtube',
+        baseStatus: afterA,
+      });
+      expect(afterB.youtube.channelId).toBe('UC_CHANNEL_B');
+      expect(afterB.youtube.accounts).toHaveLength(2);
+
+      // Switch back to Account A
+      const switchedToA = selectYouTubeAccountWeb('UC_CHANNEL_A', 'youtube', afterB);
+      expect(switchedToA.youtube.channelId).toBe('UC_CHANNEL_A');
+      expect(switchedToA.youtube.channelTitle).toBe('Channel Akun A');
+      expect(switchedToA.youtube.accessToken).toBe('TOKEN_A_VALID_1234567890');
+
+      // Switch to Account B
+      const switchedToB = selectYouTubeAccountWeb('UC_CHANNEL_B', 'youtube', switchedToA);
+      expect(switchedToB.youtube.channelId).toBe('UC_CHANNEL_B');
+      expect(switchedToB.youtube.channelTitle).toBe('Channel Akun B');
+      expect(switchedToB.youtube.accessToken).toBe('TOKEN_B_VALID_1234567890');
+
+      // Disconnecting B leaves A intact as active
+      const afterDisconnectB = disconnectYouTubeAccountWeb('youtube', 'UC_CHANNEL_B', switchedToB);
+      expect(afterDisconnectB.youtube.connected).toBe(true);
+      expect(afterDisconnectB.youtube.channelId).toBe('UC_CHANNEL_A');
+      expect(afterDisconnectB.youtube.accounts).toHaveLength(1);
+    } finally {
+      globalThis.fetch = prevFetch;
+      (globalThis as unknown as Record<string, unknown>).window = prevWindow;
+    }
+  });
+});

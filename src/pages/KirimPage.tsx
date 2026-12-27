@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -774,9 +775,11 @@ export const KirimPage: React.FC<KirimPageProps> = ({
     }
     setAuthBusy(true);
     try {
+      const resolvedClientId = activeYtClientId.trim() || activeYtStatus.clientId || '';
+      const resolvedSecret = activeYtClientSecret || activeYtStatus.clientSecret || '';
       const next = await startYouTubeOAuth(
-        activeYtClientId,
-        activeYtClientSecret,
+        resolvedClientId,
+        resolvedSecret,
         ytTarget,
         activeYtOauthType,
       );
@@ -913,6 +916,30 @@ export const KirimPage: React.FC<KirimPageProps> = ({
     applyAccountStatus(next);
     syncFieldsFromStatus(next);
     onNotify('success', `Akun aktif ${activeYtLabel}: ${next[ytTarget].channelTitle}`);
+  };
+
+  const handleAddAnotherYouTubeAccount = async () => {
+    if (activeYtClientId.trim() || activeYtStatus.clientId) {
+      await handleYouTubeOAuth();
+      return;
+    }
+    setShowYtTokenMap((prev) => ({ ...prev, [ytTarget]: true }));
+    setYtAccessTokens((prev) => ({ ...prev, [ytTarget]: '' }));
+    onNotify(
+      'info',
+      `Tambah akun ${activeYtLabel} lain`,
+      'Tempel OAuth Access Token akun baru lalu klik Verifikasi & Simpan. Akun sebelumnya tetap tersimpan.',
+    );
+  };
+
+  const handleCycleYouTubeAccount = async () => {
+    if (ytAccounts.length <= 1) {
+      await handleAddAnotherYouTubeAccount();
+      return;
+    }
+    const currentIdx = ytAccounts.findIndex((a) => a.channelId === activeYtStatus.channelId);
+    const nextAcc = ytAccounts[(currentIdx + 1) % ytAccounts.length];
+    await handleYouTubeAccountChange(nextAcc.channelId);
   };
 
   const handleYouTubeDisconnect = async (channelId = '') => {
@@ -1599,6 +1626,26 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={busy}
+                        aria-label={`Ganti akun ${activeYtLabel}`}
+                        onClick={() => void handleCycleYouTubeAccount()}
+                      >
+                        <ArrowLeftRight size={13} />
+                        <span>Ganti Akun</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={busy}
+                        aria-label={`Tambah akun ${activeYtLabel} lain`}
+                        onClick={() => void handleAddAnotherYouTubeAccount()}
+                      >
+                        <Plus size={13} />
+                        <span>Akun Lain</span>
+                      </button>
                       {activeYtStatus.hasRefreshToken && (
                         <button
                           type="button"
@@ -1627,26 +1674,57 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                   </div>
 
                   {ytAccounts.length > 1 && (
-                    <div className="field-group" style={{ gap: 4 }}>
-                      <label
-                        className="field-label"
-                        htmlFor={`yt-account-select-${ytTarget}`}
-                        style={{ fontSize: '0.74rem' }}
-                      >
-                        Pilih Akun {activeYtLabel} ({ytAccounts.length} tersimpan)
-                      </label>
-                      <select
-                        id={`yt-account-select-${ytTarget}`}
-                        className="select-control"
-                        value={activeYtStatus.channelId}
-                        onChange={(e) => void handleYouTubeAccountChange(e.target.value)}
-                      >
-                        {ytAccounts.map((acc, index) => (
-                          <option key={acc.channelId} value={acc.channelId}>
-                            Akun {index + 1}: {acc.channelTitle} ({acc.channelId})
-                          </option>
-                        ))}
-                      </select>
+                    <div className="field-group" style={{ gap: 6 }}>
+                      <span className="field-label" style={{ fontSize: '0.74rem' }}>
+                        Pilih Akun {activeYtLabel} ({ytAccounts.length} tersimpan — ketuk untuk langsung ganti)
+                      </span>
+                      <div className="row-wrap" style={{ gap: 6 }}>
+                        {ytAccounts.map((acc) => {
+                          const isActiveAcc = acc.channelId === activeYtStatus.channelId;
+                          return (
+                            <button
+                              key={acc.channelId}
+                              type="button"
+                              aria-pressed={isActiveAcc}
+                              disabled={busy}
+                              className={`scene-chip ${isActiveAcc ? 'active' : ''}`}
+                              style={{
+                                minHeight: 36,
+                                padding: '5px 11px',
+                                fontSize: '0.76rem',
+                                fontWeight: isActiveAcc ? 700 : 500,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                              }}
+                              onClick={() => {
+                                if (!isActiveAcc) {
+                                  void handleYouTubeAccountChange(acc.channelId);
+                                }
+                              }}
+                            >
+                              {isActiveAcc && <CheckCircle2 size={13} />}
+                              <span>{acc.channelTitle}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {ytAccounts.length > 3 && (
+                        <select
+                          id={`yt-account-select-${ytTarget}`}
+                          aria-label={`Pilih Akun ${activeYtLabel}`}
+                          className="select-control"
+                          value={activeYtStatus.channelId}
+                          onChange={(e) => void handleYouTubeAccountChange(e.target.value)}
+                        >
+                          {ytAccounts.map((acc, index) => (
+                            <option key={acc.channelId} value={acc.channelId}>
+                              Akun {index + 1}: {acc.channelTitle} ({acc.channelId})
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2600,6 +2678,52 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         )}
 
         <div className="page-stack" style={{ gap: 8 }}>
+          {isYouTube && activeYtStatus.connected && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'rgba(16, 185, 129, 0.1)',
+                border: '1px solid rgba(52, 211, 153, 0.3)',
+              }}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>
+                  Tujuan Upload {activeYtLabel}
+                  {ytAccounts.length > 1 ? ` (${ytAccounts.length} akun tersimpan)` : ''}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    color: '#f3faf6',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {activeYtStatus.channelTitle}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ minHeight: 36 }}
+                disabled={busy}
+                aria-label={`Ganti akun tujuan upload ${activeYtLabel}`}
+                onClick={() => void handleCycleYouTubeAccount()}
+              >
+                <ArrowLeftRight size={14} />
+                <span>Ganti Akun</span>
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             className="btn btn-primary btn-lg"
