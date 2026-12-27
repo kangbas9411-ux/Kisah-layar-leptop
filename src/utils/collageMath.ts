@@ -329,3 +329,103 @@ export function computeCollageRectsByCount(
     rowCounts,
   };
 }
+
+export interface TemplateBoxSpec {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rows: number;
+  cols: number;
+  gapX: number;
+  gapY: number;
+  maxBoxes?: number;
+}
+
+/**
+ * Picks the cleanest rows × cols grid for a requested box count and image aspect ratio.
+ */
+export function suggestGridDimensionsForCount(
+  imageWidth: number,
+  imageHeight: number,
+  count: number,
+  targetCellAspect?: number | null,
+): { rows: number; cols: number } {
+  const safeCount = Math.max(1, Math.min(100, Math.round(count) || 1));
+  const safeW = Math.max(1, imageWidth);
+  const safeH = Math.max(1, imageHeight);
+  const desiredAspect = targetCellAspect && targetCellAspect > 0 ? targetCellAspect : 1;
+
+  let best: { rows: number; cols: number; score: number } | null = null;
+  for (let r = 1; r <= safeCount; r += 1) {
+    const c = Math.ceil(safeCount / r);
+    const cellW = safeW / c;
+    const cellH = safeH / r;
+    const cellAspect = cellW / cellH;
+    const aspectPenalty = Math.abs(Math.log(Math.max(0.05, cellAspect / desiredAspect)));
+    const emptySlots = r * c - safeCount;
+    const wastePenalty = emptySlots * 0.35;
+    const stripPenalty = !targetCellAspect && (r === 1 || c === 1) && safeCount >= 6 ? 0.65 : 0;
+    const score = aspectPenalty + wastePenalty + stripPenalty;
+    if (!best || score < best.score) {
+      best = { rows: r, cols: c, score };
+    }
+  }
+  return best ? { rows: best.rows, cols: best.cols } : { rows: 1, cols: safeCount };
+}
+
+/**
+ * Replicates ONE user-positioned reference box (`x, y, width, height`) across a
+ * `rows × cols` grid with exact `gapX` / `gapY` spacing (zero cumulative drift!).
+ * Every output box keeps the exact same width & height unless clamped by image bounds.
+ */
+export function replicateTemplateBoxAcrossGrid(
+  imageWidth: number,
+  imageHeight: number,
+  spec: TemplateBoxSpec,
+): CropRect[] {
+  const safeImgW = Math.max(1, Math.round(imageWidth));
+  const safeImgH = Math.max(1, Math.round(imageHeight));
+  const rows = Math.max(1, Math.min(20, Math.floor(spec.rows)));
+  const cols = Math.max(1, Math.min(20, Math.floor(spec.cols)));
+  const totalLimit =
+    typeof spec.maxBoxes === 'number' && spec.maxBoxes >= 1
+      ? Math.min(rows * cols, Math.floor(spec.maxBoxes))
+      : rows * cols;
+
+  const baseW = Math.max(8, Math.min(safeImgW, Math.round(spec.width)));
+  const baseH = Math.max(8, Math.min(safeImgH, Math.round(spec.height)));
+  const startX = Math.max(0, Math.min(safeImgW - 1, Math.round(spec.x)));
+  const startY = Math.max(0, Math.min(safeImgH - 1, Math.round(spec.y)));
+  const gapX = Number.isFinite(spec.gapX) ? spec.gapX : 0;
+  const gapY = Number.isFinite(spec.gapY) ? spec.gapY : 0;
+
+  const rects: CropRect[] = [];
+  let index = 0;
+
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      if (index >= totalLimit) return rects;
+      const rawX = Math.round(startX + c * (baseW + gapX));
+      const rawY = Math.round(startY + r * (baseH + gapY));
+      const clampedX = Math.max(0, Math.min(safeImgW - 1, rawX));
+      const clampedY = Math.max(0, Math.min(safeImgH - 1, rawY));
+      const clampedW = Math.max(1, Math.min(baseW, safeImgW - clampedX));
+      const clampedH = Math.max(1, Math.min(baseH, safeImgH - clampedY));
+
+      rects.push({
+        index,
+        row: r,
+        col: c,
+        x: clampedX,
+        y: clampedY,
+        width: clampedW,
+        height: clampedH,
+      });
+      index += 1;
+    }
+  }
+
+  return rects;
+}
+

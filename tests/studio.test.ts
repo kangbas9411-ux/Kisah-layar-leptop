@@ -4,8 +4,10 @@ import { detectCollagePanelsFromImageData } from '../src/utils/collageDetector';
 import {
   computeCollageCropRects,
   computeCollageRectsByCount,
+  replicateTemplateBoxAcrossGrid,
   resolveCellOutputDimensions,
   resolveCellTargetAspect,
+  suggestGridDimensionsForCount,
 } from '../src/utils/collageMath';
 import {
   base64ToBlob,
@@ -1519,6 +1521,50 @@ describe('Presisi Garis Putih, Abaikan Garis Dalam Foto & Grid 16:9 / 640×450',
       lockOutputSize: true,
     });
     expect(out640).toEqual({ width: 640, height: 450 });
+  });
+
+  it('mereplikasi SATU kotak acuan (#1) ke seluruh kotak kolase secara persis seragam (Lakukan untuk Semua)', () => {
+    // Kasus nyata: kolase 2×5 = 10 kotak berukuran persis 640×450, margin awal x=12, y=14, jarak antar kotak gapX=8, gapY=10
+    const rects10 = replicateTemplateBoxAcrossGrid(3260, 940, {
+      x: 12,
+      y: 14,
+      width: 640,
+      height: 450,
+      rows: 2,
+      cols: 5,
+      gapX: 8,
+      gapY: 10,
+      maxBoxes: 10,
+    });
+    expect(rects10).toHaveLength(10);
+    // Semua kotak harus persis 640×450 tanpa drift 1 px pun
+    for (const r of rects10) {
+      expect(r.width).toBe(640);
+      expect(r.height).toBe(450);
+    }
+    expect(rects10[0]).toMatchObject({ x: 12, y: 14, width: 640, height: 450 });
+    expect(rects10[1]).toMatchObject({ x: 660, y: 14, width: 640, height: 450 });
+    expect(rects10[4]).toMatchObject({ x: 2604, y: 14, width: 640, height: 450 });
+    expect(rects10[5]).toMatchObject({ x: 12, y: 474, width: 640, height: 450 });
+    expect(rects10[9]).toMatchObject({ x: 2604, y: 474, width: 640, height: 450 });
+
+    // Mendukung batas maxBoxes (misal 7 kotak dalam grid 2×4)
+    const rects7 = replicateTemplateBoxAcrossGrid(1000, 500, {
+      x: 10,
+      y: 10,
+      width: 230,
+      height: 230,
+      rows: 2,
+      cols: 4,
+      gapX: 10,
+      gapY: 10,
+      maxBoxes: 7,
+    });
+    expect(rects7).toHaveLength(7);
+
+    // saran susunan grid 10 kotak lanskap 16:9
+    const suggested = suggestGridDimensionsForCount(1600, 360, 10, 16 / 9);
+    expect(suggested).toEqual({ rows: 2, cols: 5 });
   });
 });
 

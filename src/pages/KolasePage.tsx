@@ -9,6 +9,7 @@ import {
   Scissors,
   SlidersHorizontal,
   Sparkles,
+  SquareDashedMousePointer,
   Trash2,
   Upload,
   X,
@@ -35,16 +36,27 @@ import {
   computeCollageCropRects,
   computeCollageRectsByCount,
   formatAspectRatioLabel,
+  replicateTemplateBoxAcrossGrid,
   resolveCellOutputDimensions,
   resolveCellTargetAspect,
+  suggestGridDimensionsForCount,
 } from '../utils/collageMath';
 import { createId, formatBytes } from '../utils/format';
 import { createDefaultSceneMotionFields } from '../utils/motionMath';
-import {
-  CollageCategoriesBar,
-  getNextCategoryName,
-} from '../components/CollageCategoriesBar';
 import { CollageLineEditor } from '../components/CollageLineEditor';
+import {
+  CollageTemplateEditor,
+  type CollageTemplateState,
+} from '../components/CollageTemplateEditor';
+
+function getNextPhotoLabel(existing: CollageCategoryItem[]): string {
+  const existingNames = new Set(existing.map((c) => c.name.trim().toLowerCase()));
+  for (let i = 1; i <= 200; i += 1) {
+    const candidate = `Foto ${i}`;
+    if (!existingNames.has(candidate.toLowerCase())) return candidate;
+  }
+  return `Foto ${existing.length + 1}`;
+}
 
 interface KolasePageProps {
   project: StudioProject;
@@ -91,11 +103,6 @@ const PanelThumbnail: React.FC<{
           <span className={`badge ${assignedIdx >= 0 ? 'badge-success' : 'badge-amber'}`}>
             {assignedIdx >= 0 ? `Panel ${index + 1} → A${assignedIdx + 1}` : `Panel #${index + 1}`}
           </span>
-          {panel.categoryName && (
-            <span className="badge badge-cyan" style={{ fontSize: '0.68rem' }}>
-              {panel.categoryName}
-            </span>
-          )}
         </div>
 
         <button
@@ -263,12 +270,11 @@ function buildPairedState(
   const nextScenes = baseScenes.map((sc, idx) => {
     const panel = panels[idx];
     if (!panel) return { ...sc, order: idx };
-    const prefix = panel.categoryName ? `${panel.categoryName} • ` : '';
     return {
       ...sc,
       order: idx,
       imageBlobId: panel.blobId,
-      imageName: `${prefix}Panel #${idx + 1}`,
+      imageName: `Panel #${idx + 1}`,
       motionType: sc.motionType || 'auto',
     };
   });
@@ -296,7 +302,8 @@ export const KolasePage: React.FC<KolasePageProps> = ({
   const manualSceneUploadRef = useRef<HTMLInputElement>(null);
 
   const [activeCategoryId, setActiveCategoryId] = useState<string | 'all'>('all');
-  const [appendMode, setAppendMode] = useState(true);
+  const [editorMode, setEditorMode] = useState<'template' | 'auto' | 'grid'>('template');
+  const appendMode = true;
   const [manualTargetSceneId, setManualTargetSceneId] = useState<string>('');
   const [processingAuto, setProcessingAuto] = useState(false);
   const [processingLabel, setProcessingLabel] = useState<string | null>(null);
@@ -304,6 +311,18 @@ export const KolasePage: React.FC<KolasePageProps> = ({
   const [syncAdjacentLines, setSyncAdjacentLines] = useState(true);
   const [showLineAdjuster, setShowLineAdjuster] = useState(false);
   const [detectionSummary, setDetectionSummary] = useState<string | null>(null);
+  const [templateState, setTemplateState] = useState<CollageTemplateState>({
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 200,
+    rows: 2,
+    cols: 2,
+    gapX: 0,
+    gapY: 0,
+    maxBoxes: 4,
+  });
+  const templateInitBlobRef = useRef<string | null>(null);
 
   const categories = project.collageCategories ?? [];
   const activeCategory = useMemo(
@@ -363,6 +382,88 @@ export const KolasePage: React.FC<KolasePageProps> = ({
     [project.collageGrid],
   );
 
+  // Initialize reference box #1 cleanly whenever a collage image is opened for the first time
+  useEffect(() => {
+    if (!editorBlobId || !editorWidth || !editorHeight) return;
+    if (templateInitBlobRef.current === editorBlobId) return;
+    templateInitBlobRef.current = editorBlobId;
+
+    const existingFirst = project.collageCutRects?.[0];
+    const desiredCount = Math.max(
+      1,
+      Math.min(100, project.collageTargetCount ?? project.collageGrid.rows * project.collageGrid.cols),
+    );
+    const suggested = suggestGridDimensionsForCount(
+      editorWidth,
+      editorHeight,
+      desiredCount,
+      targetCellAspect,
+    );
+    const initRows = project.collageGrid.rows > 0 ? project.collageGrid.rows : suggested.rows;
+    const initCols = project.collageGrid.cols > 0 ? project.collageGrid.cols : suggested.cols;
+    const safeRows = initRows * initCols >= desiredCount ? initRows : suggested.rows;
+    const safeCols = initRows * initCols >= desiredCount ? initCols : suggested.cols;
+    const initGapX = project.collageGrid.gapX ?? project.collageGrid.gapPx ?? 0;
+    const initGapY = project.collageGrid.gapY ?? project.collageGrid.gapPx ?? 0;
+    const initMarginX = project.collageGrid.outerMarginX ?? project.collageGrid.outerMarginPx ?? 0;
+    const initMarginY = project.collageGrid.outerMarginY ?? project.collageGrid.outerMarginPx ?? 0;
+
+    if (
+      existingFirst &&
+      existingFirst.x < editorWidth &&
+      existingFirst.y < editorHeight &&
+      existingFirst.width >= 16 &&
+      existingFirst.height >= 16
+    ) {
+      setTemplateState({
+        x: Math.round(existingFirst.x),
+        y: Math.round(existingFirst.y),
+        width: Math.min(editorWidth, Math.round(existingFirst.width)),
+        height: Math.min(editorHeight, Math.round(existingFirst.height)),
+        rows: safeRows,
+        cols: safeCols,
+        gapX: initGapX,
+        gapY: initGapY,
+        maxBoxes: desiredCount,
+      });
+    } else {
+      const boxW = Math.max(
+        16,
+        Math.floor((editorWidth - initMarginX * 2 - initGapX * (safeCols - 1)) / safeCols),
+      );
+      const boxH = Math.max(
+        16,
+        Math.floor((editorHeight - initMarginY * 2 - initGapY * (safeRows - 1)) / safeRows),
+      );
+      setTemplateState({
+        x: Math.max(0, Math.min(editorWidth - boxW, initMarginX)),
+        y: Math.max(0, Math.min(editorHeight - boxH, initMarginY)),
+        width: boxW,
+        height: boxH,
+        rows: safeRows,
+        cols: safeCols,
+        gapX: initGapX,
+        gapY: initGapY,
+        maxBoxes: desiredCount,
+      });
+    }
+  }, [
+    editorBlobId,
+    editorHeight,
+    editorWidth,
+    project.collageCutRects,
+    project.collageGrid.gapPx,
+    project.collageGrid.gapX,
+    project.collageGrid.gapY,
+    project.collageGrid.outerMarginPx,
+    project.collageGrid.outerMarginX,
+    project.collageGrid.outerMarginY,
+    project.collageGrid.rows,
+    project.collageGrid.cols,
+    project.collageTargetCount,
+    targetCellAspect,
+  ]);
+
   const categoryPanelCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const p of project.cutPanels) {
@@ -373,10 +474,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
     return map;
   }, [project.cutPanels]);
 
-  const visiblePanels = useMemo(() => {
-    if (activeCategoryId === 'all') return project.cutPanels;
-    return project.cutPanels.filter((p) => p.categoryId === activeCategoryId);
-  }, [activeCategoryId, project.cutPanels]);
+  const visiblePanels = project.cutPanels;
 
   const manualLayout = useMemo(() => {
     const previewW = editorWidth || 1080;
@@ -615,6 +713,113 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       }
     }
 
+    // Mode "Kotak Acuan (1 -> Semua)": tampilkan pratinjau langsung agar user pilih 1 kotak dulu!
+    if (editorMode === 'template') {
+      setProcessingAuto(true);
+      try {
+        const workingCats = appendMode ? [...categories] : [];
+        let firstCatId = '';
+        let firstBlobId = '';
+        let firstFileName = '';
+        let firstDims = { width: 0, height: 0 };
+
+        for (let i = 0; i < fileList.length; i += 1) {
+          const file = fileList[i];
+          setProcessingLabel(`Memuat ${i + 1}/${fileList.length}: ${file.name}...`);
+          const dims = await probeImageDimensions(file);
+          const collageBlobId = createId('collage');
+          await saveMediaBlobToDb({
+            id: collageBlobId,
+            projectId: project.id,
+            kind: 'collage',
+            mimeType: file.type || 'image/jpeg',
+            name: file.name,
+            size: file.size,
+            blob: file,
+            createdAt: Date.now() + i,
+          });
+
+          const catId = createId('cat');
+          const catName = getNextPhotoLabel(workingCats);
+
+          const catEntry: CollageCategoryItem = {
+            id: catId,
+            name: catName,
+            collageBlobId,
+            collageFileName: file.name,
+            collageWidth: dims.width,
+            collageHeight: dims.height,
+            panelCount: 0,
+            createdAt: Date.now() + i,
+          };
+
+          const existingIdx = workingCats.findIndex((c) => c.id === catId);
+          if (existingIdx >= 0) {
+            workingCats[existingIdx] = {
+              ...workingCats[existingIdx],
+              collageBlobId,
+              collageFileName: file.name,
+              collageWidth: dims.width,
+              collageHeight: dims.height,
+            };
+          } else {
+            workingCats.push(catEntry);
+          }
+
+          if (i === 0) {
+            firstCatId = catId;
+            firstBlobId = collageBlobId;
+            firstFileName = file.name;
+            firstDims = dims;
+          }
+        }
+
+        // Preserve any previous panels if appendMode is ON
+        const keptPanels = appendMode ? project.cutPanels : [];
+        const syncedCats = workingCats.map((c) => ({
+          ...c,
+          panelCount: keptPanels.filter((p) => p.categoryId === c.id).length,
+        }));
+
+        onUpdateProject(
+          (prev) => ({
+            ...prev,
+            collageBlobId: firstBlobId,
+            collageFileName: firstFileName,
+            collageWidth: firstDims.width,
+            collageHeight: firstDims.height,
+            collageCropMode: 'grid',
+            collageCutRects: [],
+            collageCategories: syncedCats,
+            cutPanels: keptPanels,
+          }),
+          true,
+        );
+
+        templateInitBlobRef.current = null;
+        setActiveCategoryId(firstCatId);
+        setDetectionSummary(
+          fileList.length > 1
+            ? `${fileList.length} foto kolase siap. Atur kotak kuning (#1) pakai jari, lalu klik "Terapkan ke Semua Foto" atau potong satu per satu.`
+            : 'Gambar siap! Ketuk jumlah kotak, atur kotak kuning (#1) pakai jari, lalu klik "Lakukan untuk Semua".',
+        );
+        await onRefreshMediaBytes(project.id);
+        onNotify(
+          'info',
+          fileList.length > 1
+            ? `${fileList.length} foto masuk! Atur Kotak #1 dulu.`
+            : 'Pratinjau kolase siap!',
+          'Geser & sesuaikan kotak kuning #1 pakai jari, lalu tekan "Lakukan untuk Semua".',
+        );
+      } catch (err) {
+        onNotify('error', 'Gagal memuat kolase', err instanceof Error ? err.message : undefined);
+      } finally {
+        setProcessingAuto(false);
+        setProcessingLabel(null);
+      }
+      return;
+    }
+
     setProcessingAuto(true);
     try {
       const workingCats = appendMode ? [...categories] : [];
@@ -628,26 +833,18 @@ export const KolasePage: React.FC<KolasePageProps> = ({
         setProcessingLabel(`Memotong ${i + 1}/${fileList.length}: ${file.name}...`);
         const dims = await probeImageDimensions(file);
 
-        let catId: string;
-        let catName: string;
-
-        if (fileList.length === 1 && activeCategory && appendMode) {
-          catId = activeCategory.id;
-          catName = activeCategory.name;
-        } else {
-          catId = createId('cat');
-          catName = getNextCategoryName(workingCats);
-          workingCats.push({
-            id: catId,
-            name: catName,
-            collageBlobId: null,
-            collageFileName: file.name,
-            collageWidth: dims.width,
-            collageHeight: dims.height,
-            panelCount: 0,
-            createdAt: Date.now() + i,
-          });
-        }
+        const catId = createId('cat');
+        const catName = getNextPhotoLabel(workingCats);
+        workingCats.push({
+          id: catId,
+          name: catName,
+          collageBlobId: null,
+          collageFileName: file.name,
+          collageWidth: dims.width,
+          collageHeight: dims.height,
+          panelCount: 0,
+          createdAt: Date.now() + i,
+        });
 
         const res = await processSingleCollageBlob(
           file,
@@ -655,7 +852,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           dims,
           catId,
           catName,
-          cropMode,
+          editorMode === 'auto' ? 'auto' : 'grid',
           parsedManualCount,
           sensitivity,
           appendMode || i > 0,
@@ -670,7 +867,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       setSelectedRectId(lastRects[0]?.id ?? null);
       setDetectionSummary(
         fileList.length > 1
-          ? `Selesai: ${fileList.length} kategori kolase berhasil dipotong (${totalAddedPanels} panel total masuk ke galeri).`
+          ? `Selesai: ${fileList.length} foto kolase berhasil dipotong (${totalAddedPanels} panel masuk ke galeri).`
           : lastSummary,
       );
       await onRefreshMediaBytes(project.id);
@@ -678,14 +875,194 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       onNotify(
         'success',
         fileList.length > 1
-          ? `${fileList.length} kategori kolase (${totalAddedPanels} panel) ditambahkan!`
+          ? `${fileList.length} foto kolase (${totalAddedPanels} panel) ditambahkan!`
           : `${totalAddedPanels} panel presisi berhasil dipotong!`,
-        appendMode
-          ? 'Semua kategori tersimpan rapi dalam satu galeri tanpa saling menimpa.'
-          : 'Galeri panel telah diperbarui.',
+        'Semua hasil potongan tersimpan rapi dalam galeri.',
       );
     } catch (err) {
       onNotify('error', 'Gagal memproses kolase', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProcessingAuto(false);
+      setProcessingLabel(null);
+    }
+  };
+
+  const handleApplyTemplateToActive = async (
+    rects: CollageCutRect[],
+    tpl: CollageTemplateState,
+  ) => {
+    const targetBlobId = activeCategory?.collageBlobId ?? project.collageBlobId;
+    if (!targetBlobId) {
+      onNotify('warning', 'Pilih gambar kolase terlebih dahulu');
+      return;
+    }
+
+    setProcessingAuto(true);
+    setProcessingLabel(`Memotong ${rects.length} kotak mengikuti Kotak #1...`);
+    try {
+      const rec = await getMediaBlobFromDb(targetBlobId);
+      if (!rec) throw new Error('File kolase tidak ditemukan di penyimpanan lokal.');
+      const dims = await probeImageDimensions(rec.blob);
+      const targetCatId =
+        activeCategory?.id ??
+        categories[categories.length - 1]?.id ??
+        createId('cat');
+      const targetCatName =
+        activeCategory?.name ??
+        categories[categories.length - 1]?.name ??
+        'Foto 1';
+
+      const { panels, blobs } = await cropCollageByRects(project.id, rec.blob, rects, {
+        categoryId: targetCatId,
+        categoryName: targetCatName,
+        startOrder: 0,
+        outputTarget: lockOutputSize ? outputTarget : null,
+      });
+      for (const b of blobs) {
+        await saveMediaBlobToDb(b);
+      }
+
+      onUpdateProject((prev) => {
+        const existingCats = prev.collageCategories ?? [];
+        const hasCat = existingCats.some((c) => c.id === targetCatId);
+        const nextCutPanels = mergePanelsForCategory(
+          prev.cutPanels,
+          targetCatId,
+          panels,
+          appendMode,
+        );
+        const baseCats = hasCat
+          ? existingCats
+          : [
+              ...existingCats,
+              {
+                id: targetCatId,
+                name: targetCatName,
+                collageBlobId: targetBlobId,
+                collageFileName: rec.name,
+                collageWidth: dims.width,
+                collageHeight: dims.height,
+                panelCount: panels.length,
+                createdAt: Date.now(),
+              },
+            ];
+        const syncedCats = baseCats.map((c) => ({
+          ...c,
+          panelCount: nextCutPanels.filter((p) => p.categoryId === c.id).length,
+        }));
+        const paired = !appendMode
+          ? buildPairedState({ ...prev, cutPanels: nextCutPanels }, nextCutPanels, nextCutPanels.length > 1)
+          : { scenes: prev.scenes, cutPanels: nextCutPanels };
+
+        return {
+          ...prev,
+          collageCropMode: 'grid',
+          collageTargetCount: tpl.maxBoxes,
+          collageGrid: {
+            ...prev.collageGrid,
+            rows: tpl.rows,
+            cols: tpl.cols,
+            outerMarginX: tpl.x,
+            outerMarginY: tpl.y,
+            gapX: tpl.gapX,
+            gapY: tpl.gapY,
+          },
+          collageCutRects: rects,
+          collageCategories: syncedCats,
+          cutPanels: paired.cutPanels,
+          scenes: paired.scenes,
+        };
+      }, true);
+
+      setDetectionSummary(
+        `${targetCatName}: Berhasil memotong tepat ${panels.length} kotak (${tpl.width}×${tpl.height} px) mengikuti Kotak #1.`,
+      );
+      await onRefreshMediaBytes(project.id);
+      onNotify(
+        'success',
+        `${panels.length} kotak berhasil dipotong seragam!`,
+        `Semua potongan mengikuti posisi & ukuran Kotak #1 (${tpl.width}×${tpl.height} px).`,
+      );
+    } catch (err) {
+      onNotify('error', 'Gagal memotong kolase', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProcessingAuto(false);
+      setProcessingLabel(null);
+    }
+  };
+
+  const handleApplyTemplateToAllCategories = async (tpl: CollageTemplateState) => {
+    const validCats = categories.filter((c) => Boolean(c.collageBlobId));
+    if (validCats.length === 0) {
+      onNotify('warning', 'Belum ada foto kolase yang siap dipotong');
+      return;
+    }
+
+    setProcessingAuto(true);
+    try {
+      let allPanelsAccum: CutPanelItem[] = [...project.cutPanels];
+      let totalCropped = 0;
+
+      for (let i = 0; i < validCats.length; i += 1) {
+        const cat = validCats[i];
+        setProcessingLabel(`Memotong foto ${i + 1}/${validCats.length}...`);
+        const rec = await getMediaBlobFromDb(cat.collageBlobId!);
+        if (!rec) continue;
+        const dims = await probeImageDimensions(rec.blob);
+        const replicated = replicateTemplateBoxAcrossGrid(dims.width, dims.height, tpl).map((r) => ({
+          id: `tpl_${r.row}_${r.col}_${r.index}`,
+          ...r,
+        }));
+
+        const { panels, blobs } = await cropCollageByRects(project.id, rec.blob, replicated, {
+          categoryId: cat.id,
+          categoryName: cat.name,
+          startOrder: 0,
+          outputTarget: lockOutputSize ? outputTarget : null,
+        });
+        for (const b of blobs) {
+          await saveMediaBlobToDb(b);
+        }
+
+        allPanelsAccum = mergePanelsForCategory(allPanelsAccum, cat.id, panels, true);
+        totalCropped += panels.length;
+      }
+
+      onUpdateProject((prev) => {
+        const syncedCats = (prev.collageCategories ?? []).map((c) => ({
+          ...c,
+          panelCount: allPanelsAccum.filter((p) => p.categoryId === c.id).length,
+        }));
+        return {
+          ...prev,
+          collageCropMode: 'grid',
+          collageTargetCount: tpl.maxBoxes,
+          collageGrid: {
+            ...prev.collageGrid,
+            rows: tpl.rows,
+            cols: tpl.cols,
+            outerMarginX: tpl.x,
+            outerMarginY: tpl.y,
+            gapX: tpl.gapX,
+            gapY: tpl.gapY,
+          },
+          collageCategories: syncedCats,
+          cutPanels: allPanelsAccum,
+        };
+      }, true);
+
+      setActiveCategoryId('all');
+      setDetectionSummary(
+        `Selesai! Pola Kotak #1 diterapkan ke ${validCats.length} foto (${totalCropped} potongan total).`,
+      );
+      await onRefreshMediaBytes(project.id);
+      onNotify(
+        'success',
+        `${totalCropped} potongan dari ${validCats.length} foto berhasil dibuat!`,
+        'Semua foto mengikuti posisi & ukuran Kotak #1 yang sama.',
+      );
+    } catch (err) {
+      onNotify('error', 'Gagal menerapkan pola ke semua foto', err instanceof Error ? err.message : undefined);
     } finally {
       setProcessingAuto(false);
       setProcessingLabel(null);
@@ -717,7 +1094,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       const targetCatName =
         activeCategory?.name ??
         categories[categories.length - 1]?.name ??
-        'Kategori A';
+        'Foto 1';
 
       if (useCurrentRects) {
         if (activeRects.length === 0) return;
@@ -797,45 +1174,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
     }
   };
 
-  const handleAddCategory = (name: string) => {
-    const newCat: CollageCategoryItem = {
-      id: createId('cat'),
-      name,
-      collageBlobId: null,
-      collageFileName: null,
-      collageWidth: null,
-      collageHeight: null,
-      panelCount: 0,
-      createdAt: Date.now(),
-    };
-    onUpdateProject(
-      (prev) => ({
-        ...prev,
-        collageCategories: [...(prev.collageCategories ?? []), newCat],
-      }),
-      true,
-    );
-    setActiveCategoryId(newCat.id);
-    onNotify('success', `Kategori "${name}" dibuat`, 'Pilih gambar kolase untuk mengisi kategori ini.');
-  };
-
-  const handleRenameCategory = (categoryId: string, nextName: string) => {
-    onUpdateProject(
-      (prev) => ({
-        ...prev,
-        collageCategories: (prev.collageCategories ?? []).map((c) =>
-          c.id === categoryId ? { ...c, name: nextName } : c,
-        ),
-        cutPanels: prev.cutPanels.map((p) =>
-          p.categoryId === categoryId ? { ...p, categoryName: nextName } : p,
-        ),
-      }),
-      true,
-    );
-    onNotify('success', `Nama kategori diubah ke "${nextName}"`);
-  };
-
-  const handleDeleteCategory = (categoryId: string) => {
+  const handleRemovePhoto = (categoryId: string) => {
     onUpdateProject((prev) => {
       const removedBlobIds = new Set(
         prev.cutPanels.filter((p) => p.categoryId === categoryId).map((p) => p.blobId),
@@ -849,15 +1188,36 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           ? { ...sc, imageBlobId: null, imageName: null }
           : sc,
       );
+      const nextPrimary =
+        prev.collageBlobId &&
+        prev.collageCategories?.find((c) => c.id === categoryId)?.collageBlobId === prev.collageBlobId
+          ? nextCats[0] ?? null
+          : null;
       return {
         ...prev,
+        ...(nextPrimary !== null
+          ? {
+              collageBlobId: nextPrimary.collageBlobId,
+              collageFileName: nextPrimary.collageFileName,
+              collageWidth: nextPrimary.collageWidth,
+              collageHeight: nextPrimary.collageHeight,
+            }
+          : nextCats.length === 0
+            ? {
+                collageBlobId: null,
+                collageFileName: null,
+                collageWidth: null,
+                collageHeight: null,
+                collageCutRects: [],
+              }
+            : {}),
         collageCategories: nextCats,
         cutPanels: nextPanels,
         scenes: nextScenes,
       };
     }, true);
     if (activeCategoryId === categoryId) setActiveCategoryId('all');
-    onNotify('info', 'Kategori dihapus', 'Panel pada kategori lain tetap aman.');
+    onNotify('info', 'Foto kolase dihapus');
   };
 
   const handleSplitSelectedRect = (rectId: string, direction: 'vertical' | 'horizontal') => {
@@ -1031,9 +1391,9 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       <section className="studio-card">
         <div className="studio-card-header">
           <div>
-            <h1 className="card-title">Kolase Pintar (Presisi Garis &amp; Multi-Kategori)</h1>
+            <h1 className="card-title">Kolase Pintar</h1>
           </div>
-          {project.cutPanels.length > 0 && (
+          {(project.cutPanels.length > 0 || categories.length > 0) && (
             <button
               type="button"
               className="btn btn-sm btn-danger"
@@ -1056,47 +1416,51 @@ export const KolasePage: React.FC<KolasePageProps> = ({
               }}
             >
               <Trash2 size={14} />
-              <span>Hapus Semua ({project.cutPanels.length})</span>
+              <span>
+                Hapus Semua ({project.cutPanels.length > 0 ? project.cutPanels.length : categories.length})
+              </span>
             </button>
           )}
         </div>
 
-        {/* Multi-Kategori Kolase Bar */}
-        <CollageCategoriesBar
-          categories={categories}
-          activeCategoryId={activeCategoryId}
-          totalPanelsCount={project.cutPanels.length}
-          categoryPanelCounts={categoryPanelCounts}
-          appendMode={appendMode}
-          disabled={processingAuto}
-          onSelectCategory={(id) => {
-            setActiveCategoryId(id);
-            setSelectedRectId(null);
-          }}
-          onToggleAppendMode={setAppendMode}
-          onAddCategory={handleAddCategory}
-          onRenameCategory={handleRenameCategory}
-          onDeleteCategory={handleDeleteCategory}
-          onPairActiveCategory={() => handleSyncPanelsToScenes(visiblePanels, true)}
-          onPairAllPanels={() => handleSyncPanelsToScenes(project.cutPanels, true)}
-        />
-
-        {/* Mode Pemotongan: Otomatis vs Manual */}
+        {/* Mode Pemotongan: Kotak Acuan (1 -> Semua) | Otomatis | Manual Grid */}
         <div className="scene-card-item selected" style={{ gap: 12, marginBottom: 14 }}>
           <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>Pilih Cara Memotong Kolase</div>
 
-          <div className="grid-2" style={{ gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div className="grid-3" style={{ gap: 8 }}>
             <button
               type="button"
-              className={`btn ${cropMode === 'auto' ? 'btn-primary' : 'btn-ghost'}`}
+              className={`btn ${editorMode === 'template' ? 'btn-primary' : 'btn-ghost'}`}
               style={{
                 border:
-                  cropMode === 'auto'
+                  editorMode === 'template'
+                    ? '1px solid rgba(52, 211, 153, 0.65)'
+                    : '1px solid var(--border-subtle)',
+              }}
+              aria-pressed={editorMode === 'template'}
+              onClick={() => {
+                setEditorMode('template');
+                onUpdateProject((prev) => ({ ...prev, collageCropMode: 'grid' }), true);
+              }}
+            >
+              <SquareDashedMousePointer size={16} />
+              <span>Kotak Acuan (1 → Semua)</span>
+            </button>
+
+            <button
+              type="button"
+              className={`btn ${editorMode === 'auto' ? 'btn-primary' : 'btn-ghost'}`}
+              style={{
+                border:
+                  editorMode === 'auto'
                     ? '1px solid rgba(52, 211, 153, 0.55)'
                     : '1px solid var(--border-subtle)',
               }}
-              aria-pressed={cropMode === 'auto'}
-              onClick={() => onUpdateProject((prev) => ({ ...prev, collageCropMode: 'auto' }), true)}
+              aria-pressed={editorMode === 'auto'}
+              onClick={() => {
+                setEditorMode('auto');
+                onUpdateProject((prev) => ({ ...prev, collageCropMode: 'auto' }), true);
+              }}
             >
               <Sparkles size={16} />
               <span>Otomatis (Kunci Garis)</span>
@@ -1104,15 +1468,16 @@ export const KolasePage: React.FC<KolasePageProps> = ({
 
             <button
               type="button"
-              className={`btn ${cropMode === 'grid' ? 'btn-cyan' : 'btn-ghost'}`}
+              className={`btn ${editorMode === 'grid' ? 'btn-cyan' : 'btn-ghost'}`}
               style={{
                 border:
-                  cropMode === 'grid'
+                  editorMode === 'grid'
                     ? '1px solid rgba(34, 211, 238, 0.55)'
                     : '1px solid var(--border-subtle)',
               }}
-              aria-pressed={cropMode === 'grid'}
-              onClick={() =>
+              aria-pressed={editorMode === 'grid'}
+              onClick={() => {
+                setEditorMode('grid');
                 onUpdateProject(
                   (prev) => ({
                     ...prev,
@@ -1120,15 +1485,21 @@ export const KolasePage: React.FC<KolasePageProps> = ({
                     collageTargetCount: prev.collageTargetCount ?? parsedManualCount,
                   }),
                   true,
-                )
-              }
+                );
+              }}
             >
               <Scissors size={16} />
-              <span>Manual (Angka &amp; Rasio)</span>
+              <span>Manual Grid</span>
             </button>
           </div>
 
-          {cropMode === 'auto' ? (
+          {editorMode === 'template' ? (
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Unggah gambar kolase → pratinjau langsung muncul → ketuk jumlah kotak → atur{' '}
+              <strong style={{ color: '#fbbf24' }}>kotak kuning (#1)</strong> pakai jari saja (geser, tarik titik bulat untuk besar/kecil, cubit 2 jari untuk zoom, geser kotak #2 untuk atur jarak) → tekan{' '}
+              <strong style={{ color: '#34d399' }}>Lakukan untuk Semua</strong>!
+            </div>
+          ) : editorMode === 'auto' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div className="field-group" style={{ gap: 6 }}>
                 <div className="field-label">
@@ -1462,14 +1833,105 @@ export const KolasePage: React.FC<KolasePageProps> = ({
         )}
       </section>
 
-      {/* Hasil Potongan Panel (Semua / Per Kategori) */}
+      {/* Pratinjau Langsung Kotak Acuan (1 -> Semua): selalu tampil otomatis begitu gambar diunggah! */}
+      {editorMode === 'template' && editorBlobId && editorWidth > 0 && editorHeight > 0 && (
+        <section className="studio-card">
+          <div className="studio-card-header">
+            <div>
+              <h2 className="card-title">
+                <SquareDashedMousePointer size={18} style={{ color: '#fbbf24' }} />
+                <span>Pratinjau &amp; Atur Kotak Acuan</span>
+              </h2>
+            </div>
+          </div>
+
+          {/* Pilihan foto sederhana hanya muncul jika mengunggah lebih dari 1 foto */}
+          {categories.length > 1 && (
+            <div className="row-wrap" style={{ gap: 6, marginBottom: 12, alignItems: 'center' }}>
+              {categories.map((cat, idx) => {
+                const isSelected = activeCategory ? activeCategory.id === cat.id : idx === 0;
+                const count = categoryPanelCounts[cat.id] ?? 0;
+                return (
+                  <div
+                    key={cat.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: 999,
+                      border: isSelected
+                        ? '1px solid rgba(52, 211, 153, 0.7)'
+                        : '1px solid var(--border-subtle)',
+                      background: isSelected ? 'rgba(16, 185, 129, 0.16)' : 'rgba(15, 23, 32, 0.75)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      style={{
+                        border: 'none',
+                        borderRadius: 0,
+                        minHeight: 36,
+                        padding: '4px 10px 4px 12px',
+                        color: isSelected ? '#6ee7b7' : 'var(--text-primary)',
+                        fontWeight: isSelected ? 700 : 500,
+                      }}
+                      onClick={() => {
+                        setActiveCategoryId(cat.id);
+                        setSelectedRectId(null);
+                      }}
+                    >
+                      Foto {idx + 1}
+                      {count > 0 ? ` (${count})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Hapus Foto ${idx + 1}`}
+                      className="btn btn-sm btn-ghost"
+                      style={{
+                        border: 'none',
+                        borderRadius: 0,
+                        minHeight: 36,
+                        minWidth: 32,
+                        padding: '4px 8px 4px 2px',
+                        color: 'var(--text-secondary)',
+                      }}
+                      onClick={() => handleRemovePhoto(cat.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <CollageTemplateEditor
+            imageUrl={collageBlobState.url}
+            imageWidth={editorWidth}
+            imageHeight={editorHeight}
+            categoryLabel={
+              categories.length > 1
+                ? `Foto ${Math.max(1, categories.findIndex((c) => c.id === (activeCategory?.id ?? categories[0]?.id)) + 1)}`
+                : null
+            }
+            categoriesCount={categories.filter((c) => Boolean(c.collageBlobId)).length}
+            template={templateState}
+            processing={processingAuto}
+            onChangeTemplate={setTemplateState}
+            onApplyAll={(rects, tpl) => void handleApplyTemplateToActive(rects, tpl)}
+            onApplyAllCategories={(tpl) => void handleApplyTemplateToAllCategories(tpl)}
+          />
+        </section>
+      )}
+
+      {/* Hasil Potongan Panel */}
       {visiblePanels.length > 0 && (
         <section className="studio-card">
           <div className="studio-card-header">
             <div>
               <h2 className="card-title">
-                Galeri Hasil Potongan{' '}
-                {activeCategory ? `${activeCategory.name} (${visiblePanels.length})` : `(${visiblePanels.length} Total)`}
+                Galeri Hasil Potongan ({visiblePanels.length})
               </h2>
             </div>
             <div className="row-wrap">
