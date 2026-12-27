@@ -6,12 +6,50 @@ export interface WebSocialUploadMetadata {
   description: string;
   tags?: string;
   privacyStatus?: 'public' | 'unlisted' | 'private';
+  publishAt?: string;
   categoryId?: string;
   madeForKids?: boolean;
   containsSyntheticMedia?: boolean;
   facebookMode?: 'feed' | 'reels';
   thumbnailBase64?: string;
   thumbnailMimeType?: string;
+}
+
+/**
+ * Converts local date ("YYYY-MM-DD") and time ("HH:MM") inputs into an ISO 8601 UTC string
+ * required by YouTube Data API v3 `status.publishAt`.
+ */
+export function formatScheduledPublishIso(dateStr: string, timeStr: string): string | null {
+  const cleanDate = dateStr.trim();
+  const cleanTime = timeStr.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !/^\d{2}:\d{2}$/.test(cleanTime)) {
+    return null;
+  }
+  const [year, month, day] = cleanDate.split('-').map(Number);
+  const [hour, minute] = cleanTime.split(':').map(Number);
+  const dt = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (Number.isNaN(dt.getTime())) return null;
+  if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+    return null;
+  }
+  return dt.toISOString();
+}
+
+/**
+ * Validates that a scheduled YouTube publish timestamp is in the future (min 2 minutes ahead).
+ */
+export function validateScheduledPublishTime(iso: string | null, nowMs = Date.now()): string | null {
+  if (!iso) {
+    return 'Pilih tanggal dan jam tayang terlebih dahulu.';
+  }
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) {
+    return 'Format tanggal atau jam tayang tidak valid.';
+  }
+  if (ts < nowMs + 2 * 60 * 1000) {
+    return 'Waktu tayang harus minimal 2 menit dari sekarang agar YouTube bisa menjadwalkannya.';
+  }
+  return null;
 }
 
 export interface WebSocialUploadResult {
@@ -597,6 +635,7 @@ async function uploadVideoToYouTubeWeb(params: {
     .filter(Boolean)
     .slice(0, 30);
 
+  const scheduledIso = params.metadata.publishAt?.trim() || undefined;
   const snippetPayload = {
     snippet: {
       title: params.metadata.title.trim().slice(0, 100),
@@ -605,7 +644,9 @@ async function uploadVideoToYouTubeWeb(params: {
       categoryId: params.metadata.categoryId || '24',
     },
     status: {
-      privacyStatus: params.metadata.privacyStatus || 'public',
+      // YouTube Data API v3 requires privacyStatus='private' when scheduling via publishAt
+      privacyStatus: scheduledIso ? 'private' : params.metadata.privacyStatus || 'public',
+      publishAt: scheduledIso,
       selfDeclaredMadeForKids: Boolean(params.metadata.madeForKids),
       containsSyntheticMedia:
         typeof params.metadata.containsSyntheticMedia === 'boolean'

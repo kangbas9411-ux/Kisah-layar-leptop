@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  CalendarClock,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -58,7 +59,15 @@ import {
   startYouTubeOAuth,
   uploadVideoToSocialPlatform,
 } from '../services/aiStudioBridge';
-import { getPlatformUploadPageUrl } from '../services/webSocialService';
+import {
+  formatScheduledPublishIso,
+  getPlatformUploadPageUrl,
+  validateScheduledPublishTime,
+} from '../services/webSocialService';
+import {
+  deriveSmartStoryTitle,
+  isDefaultPlaceholderTitle,
+} from '../utils/localStudioFallback';
 
 const YT_API_LIBRARY_URL =
   'https://console.cloud.google.com/apis/library/youtube.googleapis.com';
@@ -284,17 +293,51 @@ export const KirimPage: React.FC<KirimPageProps> = ({
     [project.scenes],
   );
 
-  const [title, setTitle] = useState(project.name);
+  const storyNarrations = useMemo(
+    () =>
+      project.scenes
+        .map((s) => (s.narrationText || s.subtitleText).trim())
+        .filter(Boolean),
+    [project.scenes],
+  );
+
+  const smartInitialTitle = useMemo(
+    () =>
+      deriveSmartStoryTitle({
+        projectTitle: project.name,
+        platform: initialPlatform,
+        rawStory: project.rawStory,
+        aiPrompt: project.aiPrompt,
+        narrations: storyNarrations,
+      }),
+    [initialPlatform, project.aiPrompt, project.name, project.rawStory, storyNarrations],
+  );
+
+  const [title, setTitle] = useState(smartInitialTitle);
   const [description, setDescription] = useState(defaultDesc);
   const [tags, setTags] = useState('KisahLayar, cerita, video');
-  const [privacyStatus, setPrivacyStatus] = useState<'public' | 'unlisted' | 'private'>('public');
+  const [privacyStatus, setPrivacyStatus] = useState<'public' | 'unlisted' | 'private' | 'scheduled'>('public');
+  const [scheduleDate, setScheduleDate] = useState<string>(() => {
+    const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  });
+  const [scheduleTime, setScheduleTime] = useState<string>(() => {
+    const d = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const hh = String(d.getHours()).padStart(2, '0');
+    return `${hh}:00`;
+  });
   const [categoryId, setCategoryId] = useState('22');
   const [madeForKids, setMadeForKids] = useState(false);
   const [containsSyntheticMedia, setContainsSyntheticMedia] = useState(false);
   const [facebookMode, setFacebookMode] = useState<'feed' | 'reels'>('feed');
   const [selectedSourceKey, setSelectedSourceKey] = useState<string>('auto_platform');
   const [thumbnailData, setThumbnailData] = useState<PreparedThumbnail | null>(null);
-  const [thumbnailHook, setThumbnailHook] = useState('');
+  const [thumbnailHook, setThumbnailHook] = useState(() =>
+    deriveThumbnailHook(smartInitialTitle, storyNarrations),
+  );
   const [autoThumbThemeIdx, setAutoThumbThemeIdx] = useState(0);
   const [autoThumbSceneCursor, setAutoThumbSceneCursor] = useState(0);
   const [autoThumbBusy, setAutoThumbBusy] = useState(false);
@@ -374,9 +417,24 @@ export const KirimPage: React.FC<KirimPageProps> = ({
   }, [initialPlatform]);
 
   useEffect(() => {
-    setTitle(project.name);
+    const resolvedTitle = deriveSmartStoryTitle({
+      projectTitle: project.name,
+      platform,
+      rawStory: project.rawStory,
+      aiPrompt: project.aiPrompt,
+      narrations: storyNarrations,
+    });
+    setTitle((cur) => {
+      if (!cur.trim() || isDefaultPlaceholderTitle(cur)) return resolvedTitle;
+      return isDefaultPlaceholderTitle(project.name) ? resolvedTitle : project.name;
+    });
+    setThumbnailHook((cur) =>
+      !cur.trim() || isDefaultPlaceholderTitle(cur)
+        ? deriveThumbnailHook(resolvedTitle, storyNarrations)
+        : cur,
+    );
     setDescription(defaultDesc);
-  }, [project.id, project.name, defaultDesc]);
+  }, [project.id, project.name, project.rawStory, project.aiPrompt, platform, storyNarrations, defaultDesc]);
 
   useEffect(() => {
     let mounted = true;
@@ -591,6 +649,10 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         percent: 2,
         label: 'Menyiapkan video untuk upload...',
       });
+      const isScheduled = isYouTube && privacyStatus === 'scheduled';
+      const scheduledIso = isScheduled
+        ? formatScheduledPublishIso(scheduleDate, scheduleTime)
+        : null;
       const res = await uploadVideoToSocialPlatform({
         blob: videoFile.blob,
         fileName: videoFile.fileName,
@@ -599,7 +661,8 @@ export const KirimPage: React.FC<KirimPageProps> = ({
           title: title.trim() || project.name,
           description: description.trim(),
           tags: tags.trim(),
-          privacyStatus,
+          privacyStatus: isScheduled ? 'private' : privacyStatus === 'scheduled' ? 'private' : privacyStatus,
+          publishAt: scheduledIso ?? undefined,
           categoryId,
           madeForKids,
           containsSyntheticMedia,
@@ -623,16 +686,25 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         },
         ...prev,
       ]);
+      const scheduleLabel =
+        isScheduled && scheduledIso
+          ? ` • Dijadwalkan: ${new Date(scheduledIso).toLocaleString('id-ID', {
+              day: '2-digit',
+              month: 'short',
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`
+          : '';
       onNotify(
         'success',
         platform === 'facebook'
           ? 'Video berhasil diupload ke Facebook!'
-          : platform === 'youtube_shorts'
-            ? 'Video berhasil diupload ke YouTube Shorts!'
-            : 'Video berhasil diupload ke YouTube!',
-        res.thumbnailUploaded
-          ? `${res.url || res.videoId} • Thumbnail terpasang`
-          : res.url || res.videoId,
+          : isScheduled
+            ? `Video berhasil dijadwalkan di ${activeYtLabel}!`
+            : platform === 'youtube_shorts'
+              ? 'Video berhasil diupload ke YouTube Shorts!'
+              : 'Video berhasil diupload ke YouTube!',
+        `${res.url || res.videoId}${scheduleLabel}${res.thumbnailUploaded ? ' • Thumbnail terpasang' : ''}`,
       );
       if (res.thumbnailWarning) {
         onNotify('warning', 'Video terupload, thumbnail gagal dipasang', res.thumbnailWarning);
@@ -718,6 +790,15 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         );
         onNotify('warning', `API ${activeYtLabel} belum terhubung`);
         return;
+      }
+      if (isYouTube && privacyStatus === 'scheduled') {
+        const iso = formatScheduledPublishIso(scheduleDate, scheduleTime);
+        const schedErr = validateScheduledPublishTime(iso);
+        if (schedErr) {
+          setErrorMsg(schedErr);
+          onNotify('warning', 'Waktu jadwal belum valid', schedErr);
+          return;
+        }
       }
     }
 
@@ -1089,6 +1170,7 @@ export const KirimPage: React.FC<KirimPageProps> = ({
     headlineOverride?: string;
     preferredSceneNumber?: number;
     advanceVariant?: boolean;
+    themeOverride?: ThumbnailAccentTheme;
     silent?: boolean;
     targetTitle?: string;
   }): Promise<boolean> => {
@@ -1100,7 +1182,13 @@ export const KirimPage: React.FC<KirimPageProps> = ({
 
       let nextThemeIdx = autoThumbThemeIdx;
       let nextSceneCursor = autoThumbSceneCursor;
-      if (opts?.advanceVariant) {
+      if (opts?.themeOverride) {
+        const forcedIdx = THUMBNAIL_THEME_ORDER.indexOf(opts.themeOverride);
+        if (forcedIdx >= 0) {
+          nextThemeIdx = forcedIdx;
+          setAutoThumbThemeIdx(forcedIdx);
+        }
+      } else if (opts?.advanceVariant) {
         nextThemeIdx = (autoThumbThemeIdx + 1) % THUMBNAIL_THEME_ORDER.length;
         if (scenesWithImg.length > 1) {
           nextSceneCursor = (autoThumbSceneCursor + 1) % scenesWithImg.length;
@@ -1109,7 +1197,8 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         setAutoThumbSceneCursor(nextSceneCursor);
       }
 
-      const theme = THUMBNAIL_THEME_ORDER[nextThemeIdx % THUMBNAIL_THEME_ORDER.length];
+      const theme =
+        opts?.themeOverride ?? THUMBNAIL_THEME_ORDER[nextThemeIdx % THUMBNAIL_THEME_ORDER.length];
       let chosenSceneEntry: { sc: (typeof project.scenes)[number]; idx: number } | null = null;
 
       if (opts?.preferredSceneNumber && opts.preferredSceneNumber >= 1) {
@@ -2312,18 +2401,42 @@ export const KirimPage: React.FC<KirimPageProps> = ({
         )}
 
         <div className="field-group">
-          <label className="field-label" htmlFor="kirim-title">
-            <span>Judul Video</span>
-            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-              {title.length}/100
-            </span>
-          </label>
+          <div className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label htmlFor="kirim-title" style={{ margin: 0 }}>Judul Video</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                style={{ minHeight: 30, padding: '2px 8px', fontSize: '0.72rem', color: '#67e8f9' }}
+                disabled={busy}
+                onClick={() => {
+                  const smart = deriveSmartStoryTitle({
+                    projectTitle: '',
+                    platform,
+                    rawStory: project.rawStory,
+                    aiPrompt: project.aiPrompt,
+                    narrations: storyNarrations,
+                  });
+                  setTitle(smart);
+                  const hook = deriveThumbnailHook(smart, storyNarrations);
+                  setThumbnailHook(hook);
+                  onNotify('success', 'Judul pintar dibuat dari cerita!', smart);
+                }}
+              >
+                <Sparkles size={12} />
+                <span>Buat Judul Pintar</span>
+              </button>
+              <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                {title.length}/100
+              </span>
+            </div>
+          </div>
           <input
             id="kirim-title"
             type="text"
             className="input-control"
             maxLength={100}
-            placeholder="Masukkan judul video..."
+            placeholder="Judul otomatis disesuaikan dengan isi cerita..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
@@ -2411,17 +2524,41 @@ export const KirimPage: React.FC<KirimPageProps> = ({
 
             <div className="field-group" style={{ gap: 4 }}>
               <label className="field-label" htmlFor="kirim-thumbnail-hook" style={{ fontSize: '0.76rem' }}>
-                Teks pada Thumbnail Otomatis
+                Teks Hook Besar di Thumbnail (2–4 kata viral)
               </label>
               <input
                 id="kirim-thumbnail-hook"
                 type="text"
                 className="input-control"
                 maxLength={60}
-                placeholder="Kosongkan agar diambil otomatis dari judul cerita..."
+                placeholder="Contoh: IZRAIL SUDAH DI PINTUMU!"
                 value={thumbnailHook}
                 onChange={(e) => setThumbnailHook(e.target.value)}
               />
+            </div>
+
+            <div className="row-wrap" style={{ gap: 6 }}>
+              {THUMBNAIL_THEME_ORDER.map((themeKey, idx) => {
+                const isSelected = autoThumbThemeIdx % THUMBNAIL_THEME_ORDER.length === idx;
+                return (
+                  <button
+                    key={themeKey}
+                    type="button"
+                    aria-pressed={isSelected}
+                    disabled={busy}
+                    className={`scene-chip ${isSelected ? 'active' : ''}`}
+                    style={{ minHeight: 34, padding: '4px 10px', fontSize: '0.74rem' }}
+                    onClick={() =>
+                      void createAutoThumbnail({
+                        themeOverride: themeKey,
+                        silent: false,
+                      })
+                    }
+                  >
+                    {THUMBNAIL_THEME_LABELS[themeKey]}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="row-wrap" style={{ gap: 6 }}>
@@ -2441,8 +2578,8 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                   {autoThumbBusy
                     ? 'Membuat Thumbnail...'
                     : thumbnailData?.isAutoGenerated
-                      ? 'Ganti Gaya & Adegan Otomatis'
-                      : 'Buat Thumbnail Otomatis'}
+                      ? 'Ganti Adegan & Gaya Otomatis'
+                      : 'Buat Thumbnail Hook 3D'}
                 </span>
               </button>
             </div>
@@ -2558,12 +2695,15 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                   className="select-control"
                   value={privacyStatus}
                   onChange={(e) =>
-                    setPrivacyStatus(e.target.value as 'public' | 'unlisted' | 'private')
+                    setPrivacyStatus(
+                      e.target.value as 'public' | 'unlisted' | 'private' | 'scheduled',
+                    )
                   }
                 >
-                  <option value="public">Publik</option>
+                  <option value="public">Publik (Tayang Sekarang)</option>
                   <option value="unlisted">Tidak Publik (Link)</option>
                   <option value="private">Pribadi</option>
+                  <option value="scheduled">Jadwalkan (Atur Tanggal &amp; Jam)</option>
                 </select>
               </div>
 
@@ -2585,6 +2725,99 @@ export const KirimPage: React.FC<KirimPageProps> = ({
                 </select>
               </div>
             </div>
+
+            {privacyStatus === 'scheduled' && (() => {
+              const iso = formatScheduledPublishIso(scheduleDate, scheduleTime);
+              const schedErr = validateScheduledPublishTime(iso);
+              const applyPreset = (offsetHoursFromNow: number | null, fixedHour?: number, tomorrow = false) => {
+                const target = new Date();
+                if (offsetHoursFromNow !== null) {
+                  target.setTime(target.getTime() + offsetHoursFromNow * 3600 * 1000);
+                  target.setMinutes(Math.ceil(target.getMinutes() / 5) * 5, 0, 0);
+                } else {
+                  if (tomorrow) target.setDate(target.getDate() + 1);
+                  target.setHours(fixedHour ?? 19, 0, 0, 0);
+                  if (!tomorrow && target.getTime() <= Date.now() + 5 * 60 * 1000) {
+                    target.setDate(target.getDate() + 1);
+                  }
+                }
+                const y = target.getFullYear();
+                const m = String(target.getMonth() + 1).padStart(2, '0');
+                const day = String(target.getDate()).padStart(2, '0');
+                const hh = String(target.getHours()).padStart(2, '0');
+                const mm = String(target.getMinutes()).padStart(2, '0');
+                setScheduleDate(`${y}-${m}-${day}`);
+                setScheduleTime(`${hh}:${mm}`);
+              };
+              return (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'rgba(14, 116, 144, 0.14)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8rem', fontWeight: 700, color: '#7dd3fc' }}>
+                    <CalendarClock size={15} />
+                    <span>Jadwal Tayang Otomatis (Seperti YouTube Studio)</span>
+                  </div>
+
+                  <div className="grid-2" style={{ gap: 8 }}>
+                    <div className="field-group" style={{ gap: 4 }}>
+                      <label className="field-label" htmlFor="kirim-schedule-date" style={{ fontSize: '0.72rem' }}>
+                        Tanggal Tayang
+                      </label>
+                      <input
+                        id="kirim-schedule-date"
+                        type="date"
+                        className="input-control"
+                        value={scheduleDate}
+                        onChange={(e) => setScheduleDate(e.target.value)}
+                      />
+                    </div>
+                    <div className="field-group" style={{ gap: 4 }}>
+                      <label className="field-label" htmlFor="kirim-schedule-time" style={{ fontSize: '0.72rem' }}>
+                        Jam Tayang (Waktu Lokal)
+                      </label>
+                      <input
+                        id="kirim-schedule-time"
+                        type="time"
+                        className="input-control"
+                        value={scheduleTime}
+                        onChange={(e) => setScheduleTime(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row-wrap" style={{ gap: 6 }}>
+                    <button type="button" className="scene-chip" style={{ minHeight: 32, padding: '4px 10px', fontSize: '0.72rem' }} onClick={() => applyPreset(1)}>
+                      +1 Jam
+                    </button>
+                    <button type="button" className="scene-chip" style={{ minHeight: 32, padding: '4px 10px', fontSize: '0.72rem' }} onClick={() => applyPreset(null, 19, false)}>
+                      Malam Ini (19:00)
+                    </button>
+                    <button type="button" className="scene-chip" style={{ minHeight: 32, padding: '4px 10px', fontSize: '0.72rem' }} onClick={() => applyPreset(null, 8, true)}>
+                      Besok Pagi (08:00)
+                    </button>
+                    <button type="button" className="scene-chip" style={{ minHeight: 32, padding: '4px 10px', fontSize: '0.72rem' }} onClick={() => applyPreset(null, 19, true)}>
+                      Besok Malam (19:00)
+                    </button>
+                  </div>
+
+                  <div style={{ fontSize: '0.72rem', color: schedErr ? '#fda4af' : '#bae6fd', lineHeight: 1.4 }}>
+                    {schedErr
+                      ? schedErr
+                      : iso
+                        ? `Video diunggah sebagai Pribadi lalu YouTube otomatis menerbitkannya ke Publik pada ${new Date(iso).toLocaleString('id-ID', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
+                        : ''}
+                  </div>
+                </div>
+              );
+            })()}
 
             <div
               style={{

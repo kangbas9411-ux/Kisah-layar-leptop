@@ -54,7 +54,9 @@ import {
 import {
   connectYouTubeTokenWeb,
   disconnectYouTubeAccountWeb,
+  formatScheduledPublishIso,
   selectYouTubeAccountWeb,
+  validateScheduledPublishTime,
 } from '../src/services/webSocialService';
 import { DEFAULT_SOCIAL_STATUS } from '../src/services/aiStudioBridge';
 import { parseVisionAssignmentsJson } from '../src/services/smartSceneMatcher';
@@ -69,6 +71,7 @@ import {
 import {
   deriveThumbnailHook,
   getThumbnailDimensions,
+  splitHookLinesForImpact,
   wrapThumbnailLines,
 } from '../src/services/autoThumbnailService';
 import {
@@ -81,8 +84,11 @@ import {
   sanitizeProjectForCloud,
 } from '../src/services/cloudSyncService';
 import {
+  deriveSmartHookHeadline,
+  deriveSmartStoryTitle,
   generateLocalAutoNarration,
   generateLocalYouTubeSeo,
+  isDefaultPlaceholderTitle,
 } from '../src/utils/localStudioFallback';
 import {
   extractCleanApiErrorMessage,
@@ -1761,3 +1767,62 @@ describe('Ganti Akun YouTube Multi-Channel (webSocialService)', () => {
     }
   });
 });
+
+describe('Judul YouTube Pintar & Hook Thumbnail 3D', () => {
+  it('mendeteksi nama placeholder seperti Kisah Pertamaku dan menggantinya dengan judul sesuai cerita', () => {
+    expect(isDefaultPlaceholderTitle('Kisah Pertamaku')).toBe(true);
+    expect(isDefaultPlaceholderTitle('Proyek Baru')).toBe(true);
+    expect(isDefaultPlaceholderTitle('Misteri Pintu Langit')).toBe(false);
+
+    const narrations = [
+      'Suatu malam yang sunyi di sebuah desa kecil.',
+      'Izrail sudah berdiri di pintumu saat bumi menangis kehilangan orang saleh!',
+    ];
+    const smartTitle = deriveSmartStoryTitle({
+      projectTitle: 'Kisah Pertamaku',
+      platform: 'youtube',
+      narrations,
+    });
+    expect(smartTitle.toLowerCase()).not.toContain('kisah pertamaku');
+    expect(smartTitle.toLowerCase()).toContain('izrail');
+
+    const seo = generateLocalYouTubeSeo({
+      projectTitle: 'Kisah Pertamaku',
+      platform: 'youtube',
+      narrations,
+    });
+    expect(seo.title.toLowerCase()).not.toContain('kisah pertamaku');
+    expect(seo.recommendedSceneNumber).toBe(2);
+    expect(seo.thumbnailHeadline).not.toContain('KISAH PERTAMAKU');
+
+    const hook = deriveSmartHookHeadline('Kisah Pertamaku', [
+      'Izrail sudah di pintumu!',
+    ]);
+    expect(hook).toBe('IZRAIL SUDAH DI PINTUMU!');
+  });
+
+  it('memecah teks hook menjadi 2–3 baris dramatis yang seimbang untuk thumbnail 3D', () => {
+    expect(splitHookLinesForImpact('IZRAIL SUDAH DI PINTUMU!')).toEqual([
+      'IZRAIL',
+      'SUDAH',
+      'DI PINTUMU!',
+    ]);
+    expect(splitHookLinesForImpact('RAHASIA TERUNGKAP!')).toEqual([
+      'RAHASIA',
+      'TERUNGKAP!',
+    ]);
+  });
+
+  it('memvalidasi jadwal tayang YouTube (publishAt ISO UTC) dengan benar', () => {
+    const iso = formatScheduledPublishIso('2026-12-28', '18:30');
+    expect(iso).toBeTruthy();
+    expect(iso!.endsWith('Z')).toBe(true);
+    expect(formatScheduledPublishIso('2026-02-31', '12:00')).toBeNull();
+
+    const now = Date.parse('2026-12-27T12:00:00.000Z');
+    expect(validateScheduledPublishTime('2026-12-28T10:00:00.000Z', now)).toBeNull();
+    expect(validateScheduledPublishTime('2026-12-27T12:00:30.000Z', now)).toBeTruthy();
+    expect(validateScheduledPublishTime(null, now)).toBeTruthy();
+  });
+});
+

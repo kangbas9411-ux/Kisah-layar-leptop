@@ -1363,6 +1363,7 @@ export interface SocialUploadMetadata {
   description: string;
   tags?: string;
   privacyStatus?: 'public' | 'unlisted' | 'private';
+  publishAt?: string;
   categoryId?: string;
   madeForKids?: boolean;
   containsSyntheticMedia?: boolean;
