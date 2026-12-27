@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
@@ -199,6 +201,21 @@ export function useCloudAuth({
     let authUnsub: (() => void) | null = null;
     try {
       const auth = getFirebaseAuthClient();
+      void getRedirectResult(auth)
+        .then((res) => {
+          if (res?.user) {
+            onNotifyRef.current(
+              'success',
+              'Berhasil masuk ke akun Google',
+              `Selamat datang, ${res.user.displayName || res.user.email || 'Pengguna'}. Menyiapkan sinkronisasi cloud...`,
+            );
+          }
+        })
+        .catch((err) => {
+          const message = formatFirebaseAuthError(err);
+          setAuthError(message);
+          onNotifyRef.current('error', 'Gagal masuk Google', message);
+        });
       authUnsub = onAuthStateChanged(auth, (nextUser) => {
         if (unsubscribeRef.current) {
           unsubscribeRef.current();
@@ -263,6 +280,26 @@ export function useCloudAuth({
       );
       await performFullSync(credential.user, true);
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        try {
+          const auth = getFirebaseAuthClient();
+          const provider = createGoogleProvider();
+          onNotifyRef.current(
+            'info',
+            'Membuka halaman login Google...',
+            'Popup diblokir browser, dialihkan otomatis ke halaman login Google.',
+          );
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr) {
+          const message = formatFirebaseAuthError(redirectErr);
+          setAuthError(message);
+          onNotifyRef.current('error', 'Gagal masuk Google', message);
+          return;
+        }
+      }
       const message = formatFirebaseAuthError(err);
       setAuthError(message);
       onNotifyRef.current('error', 'Gagal masuk Google', message);

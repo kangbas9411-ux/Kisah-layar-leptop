@@ -633,16 +633,7 @@ export async function synthesizeWebSpeechAudioWav(
 
   const errors: string[] = [];
 
-  // Tier 2: Firebase AI Logic (automatic when domain / App Check allows)
-  try {
-    const res = await synthesizeViaFirebaseAiLogic(cleanText, voiceName, rate, languageCode);
-    lastTtsEngineUsed = res.engine;
-    return res;
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
-  // Tier 3: Same-origin Cloudflare /api/tts endpoint (zero-key fallback + env.GEMINI_API_KEY)
+  // Tier 2: Same-origin Cloudflare Workers / Pages /api/tts endpoint (free, zero API key needed)
   try {
     const res = await synthesizeViaServerEndpoint(cleanText, voiceName, rate, pitch, languageCode);
     lastTtsEngineUsed = res.engine;
@@ -651,8 +642,17 @@ export async function synthesizeWebSpeechAudioWav(
     errors.push(err instanceof Error ? err.message : String(err));
   }
 
+  // Tier 3: Firebase AI Logic fallback (works when domain / App Check allows)
+  try {
+    const res = await synthesizeViaFirebaseAiLogic(cleanText, voiceName, rate, languageCode);
+    lastTtsEngineUsed = res.engine;
+    return res;
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+
   const primaryMsg =
     errors[0] ||
-    'Layanan suara AI dibatasi di domain ini. Masukkan Kunci Gemini AI gratis di tab Suara untuk mengaktifkan semua suara Indonesia.';
+    'Server suara otomatis belum dapat dijangkau. Coba ulangi beberapa saat atau masukkan Kunci Gemini AI gratis di tab Suara.';
   throw new Error(primaryMsg);
 }

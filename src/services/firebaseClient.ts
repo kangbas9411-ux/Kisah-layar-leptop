@@ -84,10 +84,20 @@ export function formatFirebaseAuthError(err: unknown): string {
       return 'Permintaan login dibatalkan karena ada jendela login lain yang terbuka.';
     case 'auth/network-request-failed':
       return 'Tidak ada koneksi internet. Proyek tetap aman tersimpan di penyimpanan lokal.';
-    case 'auth/unauthorized-domain':
-      return 'Domain aplikasi ini belum terdaftar di Authorized Domains Firebase Console (Authentication → Settings).';
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'domain ini';
+      return `Domain "${host}" belum terdaftar di Firebase Console → Authentication → Settings → Authorized domains. Tambahkan "${host}" lalu coba masuk lagi.`;
+    }
     case 'auth/operation-not-allowed':
-      return 'Login Google belum diaktifkan di Firebase Console (Authentication → Sign-in method).';
+      return 'Login Google belum diaktifkan di Firebase Console (Authentication → Sign-in method → Google).';
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid':
+      return 'Konfigurasi API key Firebase tidak valid atau dibatasi untuk domain ini. Periksa Web App & API key di Firebase Console.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Browser atau WebView ini membatasi popup login Google. Buka langsung di Chrome/Edge desktop lalu coba lagi.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan login. Tunggu sebentar lalu coba kembali.';
     default: {

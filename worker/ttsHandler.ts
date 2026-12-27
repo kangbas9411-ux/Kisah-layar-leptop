@@ -253,24 +253,41 @@ async function synthesizeViaGoogleTranslateFreeTts(
 
   const audioChunks: Uint8Array[] = [];
   for (const chunk of chunks) {
-    const url =
-      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(shortLang)}&q=${encodeURIComponent(chunk)}`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-        Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
-        Referer: 'https://translate.google.com/',
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`Server suara gratis mengembalikan status HTTP ${res.status}.`);
+    const encoded = encodeURIComponent(chunk);
+    const endpoints = [
+      `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(shortLang)}&q=${encoded}`,
+      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(shortLang)}&q=${encoded}`,
+    ];
+
+    let chunkBuf: Uint8Array | null = null;
+    let lastStatus = 0;
+
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+            Referer: 'https://translate.google.com/',
+          },
+        });
+        lastStatus = res.status;
+        if (!res.ok) continue;
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (buf.byteLength >= 64) {
+          chunkBuf = buf;
+          break;
+        }
+      } catch {
+        // try next endpoint
+      }
     }
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength < 64) {
-      throw new Error('Respons audio suara gratis kosong atau tidak valid.');
+
+    if (!chunkBuf) {
+      throw new Error(`Server suara gratis mengembalikan status HTTP ${lastStatus || 502}.`);
     }
-    audioChunks.push(buf);
+    audioChunks.push(chunkBuf);
   }
 
   return {
