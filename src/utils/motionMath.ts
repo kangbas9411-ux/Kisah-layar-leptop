@@ -88,25 +88,25 @@ export function getPresetMotionEndpoints(
 
   switch (resolved) {
     case 'zoom_in':
-      return { startScale: 1.0, startX: 0, startY: 0, endScale: 1.26, endX: 0, endY: 0 };
+      return { startScale: 1.0, startX: 0, startY: 0, endScale: 1.08, endX: 0, endY: 0 };
     case 'zoom_out':
-      return { startScale: 1.26, startX: 0, startY: 0, endScale: 1.0, endX: 0, endY: 0 };
+      return { startScale: 1.08, startX: 0, startY: 0, endScale: 1.0, endX: 0, endY: 0 };
     case 'pan_horizontal':
       return reverse
-        ? { startScale: 1.22, startX: 10, startY: 0, endScale: 1.22, endX: -10, endY: 0 }
-        : { startScale: 1.22, startX: -10, startY: 0, endScale: 1.22, endX: 10, endY: 0 };
+        ? { startScale: 1.08, startX: 3.5, startY: 0, endScale: 1.08, endX: -3.5, endY: 0 }
+        : { startScale: 1.08, startX: -3.5, startY: 0, endScale: 1.08, endX: 3.5, endY: 0 };
     case 'pan_vertical':
       return reverse
-        ? { startScale: 1.22, startX: 0, startY: 10, endScale: 1.22, endX: 0, endY: -10 }
-        : { startScale: 1.22, startX: 0, startY: -10, endScale: 1.22, endX: 0, endY: 10 };
+        ? { startScale: 1.08, startX: 0, startY: 3.5, endScale: 1.08, endX: 0, endY: -3.5 }
+        : { startScale: 1.08, startX: 0, startY: -3.5, endScale: 1.08, endX: 0, endY: 3.5 };
     case 'diagonal':
       return reverse
-        ? { startScale: 1.18, startX: 8, startY: -8, endScale: 1.3, endX: -8, endY: 8 }
-        : { startScale: 1.18, startX: -8, startY: -8, endScale: 1.3, endX: 8, endY: 8 };
+        ? { startScale: 1.04, startX: 2.5, startY: -2.5, endScale: 1.1, endX: -2.5, endY: 2.5 }
+        : { startScale: 1.04, startX: -2.5, startY: -2.5, endScale: 1.1, endX: 2.5, endY: 2.5 };
     case 'cinematic':
       return reverse
-        ? { startScale: 1.12, startX: 6, startY: 4, endScale: 1.26, endX: -6, endY: -4 }
-        : { startScale: 1.08, startX: -6, startY: 4, endScale: 1.24, endX: 6, endY: -4 };
+        ? { startScale: 1.02, startX: 2, startY: 1.5, endScale: 1.08, endX: -2, endY: -1.5 }
+        : { startScale: 1.01, startX: -2, startY: 1.5, endScale: 1.07, endX: 2, endY: -1.5 };
     case 'none':
       return { startScale: 1.0, startX: 0, startY: 0, endScale: 1.0, endX: 0, endY: 0 };
   }
@@ -205,9 +205,9 @@ export function computeMotionTransformAtTime(
   // Cinematic camera adds a gentle curved arc on top of start -> end travel
   if (resolved === 'cinematic') {
     const arc = Math.sin(spedT * Math.PI);
-    offsetX += arc * 1.8;
-    offsetY -= arc * 1.4;
-    scale += arc * 0.03;
+    offsetX += arc * 0.8;
+    offsetY -= arc * 0.6;
+    scale += arc * 0.012;
   }
 
   // Ensure enough overscan when panning in cover mode so edges never show dark gaps

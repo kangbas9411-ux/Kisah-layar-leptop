@@ -10,6 +10,10 @@ import {
   synthesizeSpeechAudioWav,
 } from '../services/aiStudioBridge';
 import { getMediaBlobFromDb, saveMediaBlobToDb } from '../services/projectDb';
+import {
+  isWebGeminiTtsTemporarilyBlocked,
+  synthesizeWebSpeechAudioWav,
+} from '../services/webTtsService';
 import { createId, formatBytes } from '../utils/format';
 import {
   findIndonesianPresetById,
@@ -67,6 +71,61 @@ async function resolveTtsSynthesisParams(
   };
 }
 
+async function synthesizeVoiceAudioUnified(params: {
+  text: string;
+  voiceURI: string | null;
+  rate: number;
+  pitch: number;
+  geminiVoice: string;
+  allowGemini?: boolean;
+}): Promise<{ blob: Blob; mimeType: string; durationSec: number }> {
+  if (isAndroidNativeBridgeAvailable()) {
+    return synthesizeSpeechAudioWav({
+      text: params.text,
+      voiceName: params.voiceURI,
+      rate: params.rate,
+      pitch: params.pitch,
+      geminiVoice: params.geminiVoice,
+      allowGemini: params.allowGemini ?? true,
+    });
+  }
+  return synthesizeWebSpeechAudioWav({
+    text: params.text,
+    geminiVoice: params.geminiVoice,
+    rate: params.rate,
+    languageCode: 'id-ID',
+  });
+}
+
+function speakBrowserPreviewFallback(
+  text: string,
+  params: { voiceURI: string | null; rate: number; pitch: number },
+  onStart: () => void,
+  onDone: () => void,
+): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  try {
+    const rawVoices = window.speechSynthesis.getVoices();
+    const chosen =
+      (params.voiceURI ? rawVoices.find((v) => v.voiceURI === params.voiceURI) : undefined) ??
+      rawVoices.find((v) => v.lang.toLowerCase().startsWith('id')) ??
+      rawVoices[0];
+    if (!chosen) return false;
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.voice = chosen;
+    utt.lang = chosen.lang;
+    utt.rate = params.rate;
+    utt.pitch = params.pitch;
+    utt.onstart = onStart;
+    utt.onend = onDone;
+    utt.onerror = onDone;
+    window.speechSynthesis.speak(utt);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function useAutoStudioActions(params: {
   project: StudioProject | null;
   onUpdateProject: (updater: (prev: StudioProject) => StudioProject, immediate?: boolean) => void;
@@ -103,6 +162,13 @@ export function useAutoStudioActions(params: {
     }
     setIsSpeakingAudio(false);
   }, []);
+
+  const cancelTtsBatch = useCallback(() => {
+    selectionSeqRef.current += 1;
+    stopVoiceAudioPlayback();
+    setTtsBusy(false);
+    setStatusLabel('');
+  }, [stopVoiceAudioPlayback]);
 
   useEffect(() => {
     return () => {
@@ -150,25 +216,17 @@ export function useAutoStudioActions(params: {
         return false;
       }
 
-      if (!isAndroidNativeBridgeAvailable()) {
-        onNotify(
-          'info',
-          'Mode Browser Laptop: gunakan Rekam / Unggah Audio',
-          'Pratinjau suara tetap aktif lewat tombol Tes (Web Speech). Untuk file audio tertanam ke video, unggah atau rekam suara di panel Suara.',
-        );
-        return false;
-      }
-
       setTtsBusy(true);
       setStatusLabel(`Membuat suara Indonesia Adegan ${sceneIndex + 1}...`);
       try {
         const ttsParams = await resolveTtsSynthesisParams(project, voicePreferenceOverride);
-        const res = await synthesizeSpeechAudioWav({
+        const res = await synthesizeVoiceAudioUnified({
           text,
-          voiceName: ttsParams.voiceURI,
+          voiceURI: ttsParams.voiceURI,
           rate: ttsParams.rate,
           pitch: ttsParams.pitch,
           geminiVoice: ttsParams.geminiVoice,
+          allowGemini: true,
         });
 
         const blobId = createId('tts');
@@ -197,6 +255,7 @@ export function useAutoStudioActions(params: {
           true,
         );
         await onRefreshMediaBytes(project.id);
+        onNotify('success', `Suara Adegan ${sceneIndex + 1} siap!`, ttsParams.label);
         return true;
       } catch (err) {
         onNotify(
@@ -217,38 +276,60 @@ export function useAutoStudioActions(params: {
     async (
       scenesOverride?: SceneItem[],
       voicePreferenceOverride?: VoicePreference,
+      options?: { onlyMissing?: boolean },
     ): Promise<number> => {
       if (!project) return 0;
       const targetScenes = scenesOverride ?? project.scenes;
-      if (!isAndroidNativeBridgeAvailable()) {
-        onNotify(
-          'info',
-          'Suara otomatis (Web Speech) siap dipratinjau',
-          'Di browser laptop, tekan Tes untuk mendengar suara. Untuk audio tertanam di file video, gunakan Rekam atau Unggah Audio.',
-        );
+      const onlyMissing = options?.onlyMissing ?? false;
+      const seq = ++selectionSeqRef.current;
+
+      const eligibleIndices: number[] = [];
+      for (let i = 0; i < targetScenes.length; i += 1) {
+        const sc = targetScenes[i];
+        const text = (sc.narrationText || sc.subtitleText).trim();
+        if (!text) continue;
+        if (sc.audioName?.startsWith('Rekaman_')) continue;
+        if (onlyMissing && sc.audioBlobId) continue;
+        eligibleIndices.push(i);
+      }
+
+      if (eligibleIndices.length === 0) {
+        if (onlyMissing) {
+          onNotify('info', 'Semua adegan berteks sudah terisi suara');
+        } else {
+          onNotify('warning', 'Belum ada teks narasi untuk dibacakan');
+        }
         return 0;
       }
 
       setTtsBusy(true);
       let successCount = 0;
+      let stoppedByError: string | null = null;
       try {
-        const allowGeminiForBatch = targetScenes.length <= 5;
+        const isNative = isAndroidNativeBridgeAvailable();
+        const allowGeminiForBatch = isNative ? targetScenes.length <= 5 : true;
         const ttsParams = await resolveTtsSynthesisParams(project, voicePreferenceOverride);
-        for (let i = 0; i < targetScenes.length; i += 1) {
+
+        for (let idxPos = 0; idxPos < eligibleIndices.length; idxPos += 1) {
+          if (selectionSeqRef.current !== seq) break;
+          const i = eligibleIndices[idxPos];
           const sc = targetScenes[i];
           const text = (sc.narrationText || sc.subtitleText).trim();
-          if (!text) continue;
 
-          setStatusLabel(`Membuat suara ${ttsParams.label} (${i + 1}/${targetScenes.length})...`);
+          setStatusLabel(
+            `Membuat suara ${ttsParams.label} (${idxPos + 1}/${eligibleIndices.length})...`,
+          );
           try {
-            const res = await synthesizeSpeechAudioWav({
+            const res = await synthesizeVoiceAudioUnified({
               text,
-              voiceName: ttsParams.voiceURI,
+              voiceURI: ttsParams.voiceURI,
               rate: ttsParams.rate,
               pitch: ttsParams.pitch,
               geminiVoice: ttsParams.geminiVoice,
               allowGemini: allowGeminiForBatch,
             });
+            if (selectionSeqRef.current !== seq) break;
+
             const blobId = createId('tts');
             const fileName = `Suara_Otomatis_A${i + 1}.wav`;
             await saveMediaBlobToDb({
@@ -276,24 +357,32 @@ export function useAutoStudioActions(params: {
             );
             successCount += 1;
           } catch (err) {
-            onNotify(
-              'warning',
-              `Adegan ${i + 1} gagal disintesis`,
-              err instanceof Error ? err.message : undefined,
-            );
+            const msg = err instanceof Error ? err.message : 'Gagal membuat suara.';
+            if (!isNative && isWebGeminiTtsTemporarilyBlocked()) {
+              stoppedByError = msg;
+              break;
+            }
+            if (!stoppedByError) {
+              stoppedByError = msg;
+            }
           }
         }
         await onRefreshMediaBytes(project.id);
-        if (successCount > 0) {
+        if (successCount > 0 && selectionSeqRef.current === seq) {
           onNotify(
             'success',
-            `Suara ${ttsParams.label} siap (${successCount} adegan)`,
-            'Audio narasi otomatis terdengar di pratinjau dan ikut terekam ke file video MP4.',
+            `Suara ${ttsParams.label} terisi (${successCount} adegan)`,
+            'Audio narasi otomatis terdengar di pratinjau dan ikut terekam ke file video.',
           );
         }
+        if (stoppedByError && successCount === 0 && selectionSeqRef.current === seq) {
+          onNotify('warning', 'Suara otomatis belum bisa dibuat', stoppedByError);
+        }
       } finally {
-        setTtsBusy(false);
-        setStatusLabel('');
+        if (selectionSeqRef.current === seq) {
+          setTtsBusy(false);
+          setStatusLabel('');
+        }
       }
       return successCount;
     },
@@ -303,7 +392,7 @@ export function useAutoStudioActions(params: {
   /**
    * Called automatically when user clicks/selects a voice or clicks "Tes":
    * Synthesizes & speaks the active scene's narration text aloud with the selected voice,
-   * attaches it to the active scene, and optionally updates all other scenes automatically.
+   * attaches real WAV audio to the active scene, and optionally syncs remaining scenes.
    */
   const speakAndApplySelectedVoice = useCallback(
     async (options: {
@@ -325,40 +414,17 @@ export function useAutoStudioActions(params: {
         'Halo, ini adalah suara pilihan Anda untuk membacakan teks narasi di KisahLayar.';
 
       const ttsParams = await resolveTtsSynthesisParams(project, voicePreferenceOverride);
-
-      if (!isAndroidNativeBridgeAvailable()) {
-        // Desktop browser Web Speech API fallback
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          const rawVoices = window.speechSynthesis.getVoices();
-          const chosen =
-            (ttsParams.voiceURI
-              ? rawVoices.find((v) => v.voiceURI === ttsParams.voiceURI)
-              : undefined) ??
-            rawVoices.find((v) => v.lang.toLowerCase().startsWith('id')) ??
-            rawVoices[0];
-          if (chosen) {
-            const utt = new SpeechSynthesisUtterance(speechText);
-            utt.voice = chosen;
-            utt.lang = chosen.lang;
-            utt.rate = ttsParams.rate;
-            utt.pitch = ttsParams.pitch;
-            utt.onstart = () => setIsSpeakingAudio(true);
-            utt.onend = () => setIsSpeakingAudio(false);
-            utt.onerror = () => setIsSpeakingAudio(false);
-            window.speechSynthesis.speak(utt);
-          }
-        }
-        return;
-      }
-
-      const allowGeminiForSet = project.scenes.length <= 5 || !syncAllScenes;
+      const isNative = isAndroidNativeBridgeAvailable();
+      const allowGeminiForSet = isNative
+        ? project.scenes.length <= 5 || !syncAllScenes
+        : true;
 
       setTtsBusy(true);
       setStatusLabel(`Membacakan Adegan ${sceneIndex + 1} dengan ${ttsParams.label}...`);
       try {
-        const res = await synthesizeSpeechAudioWav({
+        const res = await synthesizeVoiceAudioUnified({
           text: speechText,
-          voiceName: ttsParams.voiceURI,
+          voiceURI: ttsParams.voiceURI,
           rate: ttsParams.rate,
           pitch: ttsParams.pitch,
           geminiVoice: ttsParams.geminiVoice,
@@ -403,6 +469,7 @@ export function useAutoStudioActions(params: {
 
         // Automatically sync remaining text-bearing scenes to this newly selected voice
         if (syncAllScenes && project.scenes.length > 1) {
+          let syncedOthers = 0;
           for (let i = 0; i < project.scenes.length; i += 1) {
             if (selectionSeqRef.current !== seq) return;
             const sc = project.scenes[i];
@@ -414,9 +481,9 @@ export function useAutoStudioActions(params: {
 
             setStatusLabel(`Menyiapkan suara Adegan ${i + 1}/${project.scenes.length}...`);
             try {
-              const scRes = await synthesizeSpeechAudioWav({
+              const scRes = await synthesizeVoiceAudioUnified({
                 text: scText,
-                voiceName: ttsParams.voiceURI,
+                voiceURI: ttsParams.voiceURI,
                 rate: ttsParams.rate,
                 pitch: ttsParams.pitch,
                 geminiVoice: ttsParams.geminiVoice,
@@ -447,18 +514,37 @@ export function useAutoStudioActions(params: {
                 }),
                 true,
               );
+              syncedOthers += 1;
             } catch {
-              // continue syncing remaining scenes
+              if (!isNative && isWebGeminiTtsTemporarilyBlocked()) {
+                break;
+              }
             }
           }
           await onRefreshMediaBytes(project.id);
+          if (syncedOthers > 0 && selectionSeqRef.current === seq) {
+            onNotify(
+              'success',
+              `Suara ${ttsParams.label} terpasang ke ${syncedOthers + (hasRealNarration ? 1 : 0)} adegan`,
+            );
+          }
         }
       } catch (err) {
         if (selectionSeqRef.current === seq) {
+          const message = err instanceof Error ? err.message : undefined;
+          // Play live browser Web Speech fallback so user still hears preview aloud
+          if (!isNative) {
+            speakBrowserPreviewFallback(
+              speechText,
+              ttsParams,
+              () => setIsSpeakingAudio(true),
+              () => setIsSpeakingAudio(false),
+            );
+          }
           onNotify(
-            'error',
-            'Gagal membacakan suara narasi',
-            err instanceof Error ? err.message : undefined,
+            'warning',
+            'Pratinjau diputar, file suara belum tersimpan',
+            message || 'Gunakan Rekam Sendiri / Kirim Suara jika layanan suara AI sedang tidak tersedia.',
           );
         }
       } finally {
@@ -585,7 +671,7 @@ export function useAutoStudioActions(params: {
 
         setAiBusy(false);
 
-        if (options?.autoSpeakAfter !== false && isAndroidNativeBridgeAvailable()) {
+        if (options?.autoSpeakAfter !== false) {
           await synthesizeVoiceWavForAllScenes(updatedScenes);
         }
 
@@ -620,9 +706,7 @@ export function useAutoStudioActions(params: {
       }
     }
 
-    if (isAndroidNativeBridgeAvailable()) {
-      await synthesizeVoiceWavForAllScenes(workingScenes);
-    }
+    await synthesizeVoiceWavForAllScenes(workingScenes);
   }, [generateAutoTextWithGemini, project, synthesizeVoiceWavForAllScenes]);
 
   return {
@@ -636,6 +720,7 @@ export function useAutoStudioActions(params: {
     synthesizeVoiceWavForAllScenes,
     speakAndApplySelectedVoice,
     stopVoiceAudioPlayback,
+    cancelTtsBatch,
     generateAllTextsAndVoices,
   };
 }

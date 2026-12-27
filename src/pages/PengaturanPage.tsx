@@ -255,15 +255,15 @@ export const PengaturanPage: React.FC<PengaturanPageProps> = ({
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem' }}>
-              <Mic size={16} color={ttsFileReady ? '#4ade80' : '#22d3ee'} />
+              <Mic size={16} color="#4ade80" />
               <span>
                 Suara Narator:{' '}
                 <strong>
                   {ttsFileReady
                     ? `Aktif (12 pilihan Indonesia + ${(project.customVoices ?? []).length} tambahan • ${voices.length} mesin id-ID)`
                     : nativeTtsAvailable
-                      ? 'Aktif'
-                      : `Web Speech API (${voices.length} suara id-ID) • Upload/Rekam Audio untuk MP4`}
+                      ? `Aktif (Gemini TTS WAV • 12 suara id-ID + ${voices.length} browser)`
+                      : `Aktif (Gemini TTS WAV • 12 suara Indonesia + ${(project.customVoices ?? []).length} tambahan)`}
                 </strong>
               </span>
             </div>

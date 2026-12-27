@@ -83,6 +83,18 @@ interface StudioToolDrawerProps {
     syncAllScenes?: boolean;
   }) => Promise<void>;
   onStopVoiceAudio: () => void;
+  onSynthesizeSceneVoice?: (
+    scene: SceneItem,
+    sceneIndex: number,
+    overrideText?: string,
+    voicePreferenceOverride?: VoicePreference,
+  ) => Promise<boolean>;
+  onSynthesizeAllVoices?: (
+    scenesOverride?: SceneItem[],
+    voicePreferenceOverride?: VoicePreference,
+    options?: { onlyMissing?: boolean },
+  ) => Promise<number>;
+  onCancelTts?: () => void;
 }
 
 const STYLE_PRESETS = ['Otomatis', 'Promo Produk', 'Cerita Nusantara', 'Edukasi', 'Dramatis'];
@@ -103,6 +115,9 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
   onGenerateGeminiText,
   onSelectVoiceAndSpeak,
   onStopVoiceAudio,
+  onSynthesizeSceneVoice,
+  onSynthesizeAllVoices,
+  onCancelTts,
 }) => {
   const {
     voices,
@@ -669,6 +684,14 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
       return true;
     });
 
+    const textScenes = project.scenes.filter((s) =>
+      Boolean((s.narrationText || s.subtitleText || '').trim()),
+    );
+    const filledAudioCount = textScenes.filter((s) => Boolean(s.audioBlobId)).length;
+    const missingAudioCount = Math.max(0, textScenes.length - filledAudioCount);
+    const activeSceneHasText = Boolean((scene.narrationText || scene.subtitleText || '').trim());
+    const allVoicesFilled = textScenes.length > 0 && missingAudioCount === 0;
+
     return (
       <section className="studio-card page-stack">
         <div
@@ -759,6 +782,102 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
             Tambahan ({customVoices.length})
           </button>
         </div>
+
+        {(onSynthesizeSceneVoice || onSynthesizeAllVoices) && (
+          <div
+            className="scene-card-item"
+            style={{
+              padding: '10px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              borderColor: allVoicesFilled ? 'rgba(74, 222, 128, 0.35)' : 'rgba(251, 191, 36, 0.35)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span
+                className={`badge ${allVoicesFilled ? 'badge-success' : 'badge-amber'}`}
+                style={{ fontSize: '0.73rem' }}
+              >
+                Suara Terisi: {filledAudioCount} / {textScenes.length || project.scenes.length} Adegan
+              </span>
+              {ttsBusy && (
+                <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                  {busyStatus || 'Membuat audio suara...'}
+                </span>
+              )}
+            </div>
+
+            <div className="row-wrap" style={{ gap: 8 }}>
+              {ttsBusy ? (
+                onCancelTts && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={onCancelTts}
+                  >
+                    <Square size={13} />
+                    <span>Batalkan</span>
+                  </button>
+                )
+              ) : (
+                <>
+                  {onSynthesizeSceneVoice && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!activeSceneHasText}
+                      onClick={() =>
+                        void onSynthesizeSceneVoice(
+                          scene,
+                          sceneIndex,
+                          undefined,
+                          project.voicePreference,
+                        )
+                      }
+                    >
+                      <Volume2 size={14} color="#4ade80" />
+                      <span>
+                        {scene.audioBlobId
+                          ? `Buat Ulang Adegan ${sceneIndex + 1}`
+                          : `Isi Suara Adegan ${sceneIndex + 1}`}
+                      </span>
+                    </button>
+                  )}
+                  {onSynthesizeAllVoices && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${missingAudioCount > 0 ? 'btn-primary' : ''}`}
+                      disabled={textScenes.length === 0}
+                      onClick={() =>
+                        void onSynthesizeAllVoices(
+                          project.scenes,
+                          project.voicePreference,
+                          { onlyMissing: missingAudioCount > 0 },
+                        )
+                      }
+                    >
+                      <Sparkles size={14} />
+                      <span>
+                        {missingAudioCount > 0
+                          ? `Isi Semua Suara (${missingAudioCount})`
+                          : `Buat Ulang Semua (${textScenes.length})`}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {!showPresets && filteredCustomVoices.length === 0 ? (
           <div className="alert-banner alert-info">
@@ -1168,7 +1287,7 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
     <section className="studio-card page-stack">
       <div className="studio-card-header" style={{ marginBottom: 4 }}>
         <h2 className="card-title" style={{ color: '#4ade80' }}>
-          Gaya Gerakan Kamera
+          Tampilan &amp; Gerakan Kamera
         </h2>
         <button
           type="button"
@@ -1181,6 +1300,10 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
                   const preset = getPresetMotionEndpoints(scene.motionType, idx + 1);
                   return {
                     ...sc,
+                    imageFit: scene.imageFit,
+                    imageScale: 1,
+                    imageOffsetX: 0,
+                    imageOffsetY: 0,
                     motionType: scene.motionType,
                     motionSpeed: scene.motionSpeed,
                     motionStartScale: preset.startScale,
@@ -1194,11 +1317,63 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
               }),
               true,
             );
-            onNotify('success', 'Gaya gerakan diterapkan ke semua adegan');
+            onNotify('success', 'Tampilan & gerakan diterapkan ke semua adegan');
           }}
         >
           Terapkan Semua
         </button>
+      </div>
+
+      {/* Mode Pas Gambar: selalu memudahkan pengguna melihat potongan utuh tanpa zoom berlebih */}
+      <div className="field-group" style={{ gap: 6 }}>
+        <div className="field-label">
+          <span>Pas Gambar di Bingkai</span>
+          <strong style={{ color: scene.imageFit === 'contain' ? '#4ade80' : '#fbbf24' }}>
+            {scene.imageFit === 'contain' ? 'Utuh Tanpa Potong' : 'Penuhi Bingkai'}
+          </strong>
+        </div>
+        <div className="grid-2" style={{ gap: 8 }}>
+          <button
+            type="button"
+            className={`scene-chip ${scene.imageFit === 'contain' ? 'active' : ''}`}
+            style={{ justifyContent: 'center', minHeight: 38 }}
+            onClick={() =>
+              onUpdateScene(
+                scene.id,
+                (sc) => ({
+                  ...sc,
+                  imageFit: 'contain',
+                  imageScale: 1,
+                  imageOffsetX: 0,
+                  imageOffsetY: 0,
+                }),
+                true,
+              )
+            }
+          >
+            Utuh Tanpa Potong
+          </button>
+          <button
+            type="button"
+            className={`scene-chip ${scene.imageFit === 'cover' ? 'active' : ''}`}
+            style={{ justifyContent: 'center', minHeight: 38 }}
+            onClick={() =>
+              onUpdateScene(
+                scene.id,
+                (sc) => ({
+                  ...sc,
+                  imageFit: 'cover',
+                  imageScale: 1,
+                  imageOffsetX: 0,
+                  imageOffsetY: 0,
+                }),
+                true,
+              )
+            }
+          >
+            Penuhi Bingkai
+          </button>
+        </div>
       </div>
 
       <div className="segmented-pills" style={{ flexWrap: 'wrap' }}>
@@ -1213,6 +1388,9 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
                 scene.id,
                 (sc) => ({
                   ...sc,
+                  imageScale: 1,
+                  imageOffsetX: 0,
+                  imageOffsetY: 0,
                   motionType: m.id as MotionType,
                   motionStartScale: preset.startScale,
                   motionStartX: preset.startX,

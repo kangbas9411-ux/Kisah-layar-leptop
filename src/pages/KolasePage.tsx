@@ -230,14 +230,8 @@ function buildPairedState(
   panels: CutPanelItem[],
   matchExactPanelCount: boolean,
 ): { scenes: SceneItem[]; cutPanels: CutPanelItem[] } {
-  const hasOnlyEmptyPlaceholder =
-    prev.scenes.length === 1 &&
-    !prev.scenes[0].narrationText.trim() &&
-    !prev.scenes[0].subtitleText.trim();
-
   let baseScenes = [...prev.scenes];
-  if ((matchExactPanelCount || hasOnlyEmptyPlaceholder) && panels.length > baseScenes.length) {
-    const templateScene = baseScenes[0];
+  if (panels.length > baseScenes.length) {
     const needed = panels.length - baseScenes.length;
     for (let k = 0; k < needed; k += 1) {
       const order = baseScenes.length;
@@ -248,19 +242,19 @@ function buildPairedState(
         subtitleText: '',
         imageBlobId: null,
         imageName: null,
-        imageScale: templateScene?.imageScale ?? 1,
-        imageOffsetX: templateScene?.imageOffsetX ?? 0,
-        imageOffsetY: templateScene?.imageOffsetY ?? 0,
-        imageFit: templateScene?.imageFit ?? 'cover',
+        imageScale: 1,
+        imageOffsetX: 0,
+        imageOffsetY: 0,
+        imageFit: 'contain',
         ...createDefaultSceneMotionFields(order + 1),
         audioBlobId: null,
         audioName: null,
         audioDurationSec: null,
-        audioVolume: templateScene?.audioVolume ?? 1,
+        audioVolume: prev.scenes[0]?.audioVolume ?? 1,
         durationSec: 4,
-        transition: templateScene?.transition ?? 'fade',
-        transitionDurationSec: templateScene?.transitionDurationSec ?? 0.6,
-        subtitleStyleOverride: templateScene?.subtitleStyleOverride,
+        transition: prev.scenes[0]?.transition ?? 'fade',
+        transitionDurationSec: prev.scenes[0]?.transitionDurationSec ?? 0.6,
+        subtitleStyleOverride: prev.scenes[0]?.subtitleStyleOverride,
       });
     }
   } else if (matchExactPanelCount && panels.length > 0 && panels.length < baseScenes.length) {
@@ -275,6 +269,10 @@ function buildPairedState(
       order: idx,
       imageBlobId: panel.blobId,
       imageName: `Panel #${idx + 1}`,
+      imageScale: 1,
+      imageOffsetX: 0,
+      imageOffsetY: 0,
+      imageFit: 'contain' as const,
       motionType: sc.motionType || 'auto',
     };
   });
@@ -653,9 +651,11 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           panelCount: nextCutPanels.filter((p) => p.categoryId === c.id).length,
         }));
 
-        const paired = !shouldAppend
-          ? buildPairedState({ ...prev, cutPanels: nextCutPanels }, nextCutPanels, nextCutPanels.length > 1)
-          : { scenes: prev.scenes, cutPanels: nextCutPanels };
+        const paired = buildPairedState(
+          { ...prev, cutPanels: nextCutPanels },
+          nextCutPanels,
+          false,
+        );
 
         return {
           ...prev,
@@ -950,9 +950,11 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           ...c,
           panelCount: nextCutPanels.filter((p) => p.categoryId === c.id).length,
         }));
-        const paired = !appendMode
-          ? buildPairedState({ ...prev, cutPanels: nextCutPanels }, nextCutPanels, nextCutPanels.length > 1)
-          : { scenes: prev.scenes, cutPanels: nextCutPanels };
+        const paired = buildPairedState(
+          { ...prev, cutPanels: nextCutPanels },
+          nextCutPanels,
+          false,
+        );
 
         return {
           ...prev,
@@ -1033,6 +1035,11 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           ...c,
           panelCount: allPanelsAccum.filter((p) => p.categoryId === c.id).length,
         }));
+        const paired = buildPairedState(
+          { ...prev, cutPanels: allPanelsAccum },
+          allPanelsAccum,
+          false,
+        );
         return {
           ...prev,
           collageCropMode: 'grid',
@@ -1047,7 +1054,8 @@ export const KolasePage: React.FC<KolasePageProps> = ({
             gapY: tpl.gapY,
           },
           collageCategories: syncedCats,
-          cutPanels: allPanelsAccum,
+          cutPanels: paired.cutPanels,
+          scenes: paired.scenes,
         };
       }, true);
 
@@ -1136,11 +1144,17 @@ export const KolasePage: React.FC<KolasePageProps> = ({
             ...c,
             panelCount: nextCutPanels.filter((p) => p.categoryId === c.id).length,
           }));
+          const paired = buildPairedState(
+            { ...prev, cutPanels: nextCutPanels },
+            nextCutPanels,
+            false,
+          );
           return {
             ...prev,
             collageCutRects: activeRects,
             collageCategories: syncedCats,
-            cutPanels: nextCutPanels,
+            cutPanels: paired.cutPanels,
+            scenes: paired.scenes,
           };
         }, true);
 
@@ -1330,7 +1344,16 @@ export const KolasePage: React.FC<KolasePageProps> = ({
         ),
         scenes: prev.scenes.map((sc) =>
           sc.id === sceneId
-            ? { ...sc, imageBlobId: blobId, imageName: 'Panel Kolase', motionType: sc.motionType || 'auto' }
+            ? {
+                ...sc,
+                imageBlobId: blobId,
+                imageName: 'Panel Kolase',
+                imageScale: 1,
+                imageOffsetX: 0,
+                imageOffsetY: 0,
+                imageFit: 'contain' as const,
+                motionType: sc.motionType || 'auto',
+              }
             : sc,
         ),
       }),

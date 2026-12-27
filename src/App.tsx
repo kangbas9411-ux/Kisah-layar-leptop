@@ -434,7 +434,9 @@ export const App: React.FC = () => {
     busy: autoBusy,
     statusLabel,
     generateAutoTextWithGemini,
+    synthesizeVoiceWavForScene,
     synthesizeVoiceWavForAllScenes,
+    cancelTtsBatch,
     speakAndApplySelectedVoice,
     stopVoiceAudioPlayback,
     generateAllTextsAndVoices,
@@ -620,6 +622,9 @@ export const App: React.FC = () => {
             onGenerateGeminiText={generateAutoTextWithGemini}
             onSelectVoiceAndSpeak={speakAndApplySelectedVoice}
             onStopVoiceAudio={stopVoiceAudioPlayback}
+            onSynthesizeSceneVoice={synthesizeVoiceWavForScene}
+            onSynthesizeAllVoices={synthesizeVoiceWavForAllScenes}
+            onCancelTts={cancelTtsBatch}
             onFullVideoGenerated={handleFullVideoGenerated}
             globalRenderProgress={globalRenderProgress}
             onCancelGlobalRender={() => globalRenderAbortRef.current?.abort()}

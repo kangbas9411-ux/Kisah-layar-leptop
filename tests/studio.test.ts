@@ -42,6 +42,7 @@ import {
 } from '../src/services/projectDb';
 import { getSynthesizedMusicWavBlob } from '../src/services/musicSynthService';
 import { detectAudioFormatBadge } from '../src/services/audioService';
+import { resamplePcm16Mono, wrapPcm16AsWavBytes } from '../src/services/webTtsService';
 import { INDONESIAN_VOICE_PRESETS } from '../src/utils/indonesianVoices';
 import { renderSceneFrame } from '../src/services/videoCanvasRenderer';
 import {
@@ -1567,5 +1568,30 @@ describe('Presisi Garis Putih, Abaikan Garis Dalam Foto & Grid 16:9 / 640×450',
     expect(suggested).toEqual({ rows: 2, cols: 5 });
   });
 });
+
+describe('Konversi PCM ke WAV untuk Web Gemini TTS (webTtsService)', () => {
+  it('membungkus PCM 16-bit mono menjadi file WAV valid dengan header RIFF/WAVE dan resampling kecepatan', () => {
+    const sampleCount = 1000;
+    const pcm = new Uint8Array(sampleCount * 2);
+    const dv = new DataView(pcm.buffer);
+    for (let i = 0; i < sampleCount; i++) {
+      dv.setInt16(i * 2, Math.round(Math.sin(i / 8) * 12000), true);
+    }
+
+    const wav = wrapPcm16AsWavBytes(pcm, 24000);
+    expect(wav.byteLength).toBe(44 + pcm.byteLength);
+    expect(String.fromCharCode(wav[0], wav[1], wav[2], wav[3])).toBe('RIFF');
+    expect(String.fromCharCode(wav[8], wav[9], wav[10], wav[11])).toBe('WAVE');
+    expect(String.fromCharCode(wav[36], wav[37], wav[38], wav[39])).toBe('data');
+    const wavView = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+    expect(wavView.getUint32(24, true)).toBe(24000);
+    expect(wavView.getUint32(40, true)).toBe(pcm.byteLength);
+
+    const faster = resamplePcm16Mono(pcm, 1.25);
+    expect(faster.byteLength % 2).toBe(0);
+    expect(faster.byteLength / 2).toBe(Math.round(sampleCount / 1.25));
+  });
+});
+
 
 

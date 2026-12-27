@@ -66,6 +66,18 @@ interface VideoStudioPageProps {
     syncAllScenes?: boolean;
   }) => Promise<void>;
   onStopVoiceAudio: () => void;
+  onSynthesizeSceneVoice?: (
+    scene: SceneItem,
+    sceneIndex: number,
+    overrideText?: string,
+    voicePreferenceOverride?: VoicePreference,
+  ) => Promise<boolean>;
+  onSynthesizeAllVoices?: (
+    scenesOverride?: SceneItem[],
+    voicePreferenceOverride?: VoicePreference,
+    options?: { onlyMissing?: boolean },
+  ) => Promise<number>;
+  onCancelTts?: () => void;
   onFullVideoGenerated: (video: ExportedVideoFile) => void;
   globalRenderProgress?: ExportProgressState;
   onCancelGlobalRender?: () => void;
@@ -136,6 +148,9 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
   onGenerateGeminiText,
   onSelectVoiceAndSpeak,
   onStopVoiceAudio,
+  onSynthesizeSceneVoice,
+  onSynthesizeAllVoices,
+  onCancelTts,
   onFullVideoGenerated,
   globalRenderProgress,
   onCancelGlobalRender,
@@ -472,19 +487,16 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
   };
 
   const previewPanels = useMemo(() => {
-    if (project.cutPanels.length > 0) {
-      return project.cutPanels.map((p, idx) => {
-        const linkedSceneIdx = project.scenes.findIndex((s) => s.imageBlobId === p.blobId);
-        return {
-          key: p.id,
-          blobId: p.blobId,
-          linkedSceneIdx: linkedSceneIdx >= 0 ? linkedSceneIdx : idx < project.scenes.length ? idx : null,
-        };
-      });
+    if (project.cutPanels.length > 0 && project.scenes.length === 0) {
+      return project.cutPanels.map((p) => ({
+        key: p.id,
+        blobId: p.blobId,
+        linkedSceneIdx: null as number | null,
+      }));
     }
     return project.scenes.map((s, idx) => ({
       key: s.id,
-      blobId: s.imageBlobId,
+      blobId: s.imageBlobId ?? project.cutPanels[idx]?.blobId ?? null,
       linkedSceneIdx: idx,
     }));
   }, [project.cutPanels, project.scenes]);
@@ -549,6 +561,8 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
                 className={`studio-preview-canvas ${project.aspectRatio === '9:16' ? 'portrait' : 'landscape'}`}
                 style={{
                   width: '100%',
+                  maxWidth: '100%',
+                  height: 'auto',
                   aspectRatio: ratioCss,
                   objectFit: 'contain',
                   display: 'block',
@@ -808,6 +822,9 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
             onGenerateGeminiText={onGenerateGeminiText}
             onSelectVoiceAndSpeak={onSelectVoiceAndSpeak}
             onStopVoiceAudio={onStopVoiceAudio}
+            onSynthesizeSceneVoice={onSynthesizeSceneVoice}
+            onSynthesizeAllVoices={onSynthesizeAllVoices}
+            onCancelTts={onCancelTts}
           />
         </aside>
       </div>
