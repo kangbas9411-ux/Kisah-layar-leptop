@@ -11,6 +11,7 @@ import {
 import type { SceneItem, SplitMode, StudioProject } from '../types/studio';
 import { createId } from '../utils/format';
 import { createDefaultSceneMotionFields } from '../utils/motionMath';
+import { estimateNarrationDurationSec } from '../utils/sceneDuration';
 import { splitStoryText } from '../utils/storySplitter';
 
 interface CeritaPageProps {
@@ -67,7 +68,10 @@ export const CeritaPage: React.FC<CeritaPageProps> = ({
           audioName: existing?.audioName ?? null,
           audioDurationSec: existing?.audioDurationSec ?? null,
           audioVolume: existing?.audioVolume ?? 1,
-          durationSec: existing?.durationSec ?? Math.max(3, Math.min(12, Math.round(text.length / 28))),
+          durationSec:
+            existing?.audioDurationSec && existing.audioDurationSec > 0
+              ? Math.max(2, Number((existing.audioDurationSec + 0.35).toFixed(1)))
+              : estimateNarrationDurationSec(text, prev.voicePreference.rate),
           transition: existing?.transition ?? 'fade',
           transitionDurationSec: existing?.transitionDurationSec ?? 0.6,
           subtitleStyleOverride: existing?.subtitleStyleOverride,

@@ -4,6 +4,8 @@ import { detectCollagePanelsFromImageData } from '../src/utils/collageDetector';
 import {
   computeCollageCropRects,
   computeCollageRectsByCount,
+  inferGridCountFromBox,
+  inferTemplateFromDetectedRects,
   replicateTemplateBoxAcrossGrid,
   resolveCellOutputDimensions,
   resolveCellTargetAspect,
@@ -44,6 +46,12 @@ import { getSynthesizedMusicWavBlob } from '../src/services/musicSynthService';
 import { detectAudioFormatBadge } from '../src/services/audioService';
 import { resamplePcm16Mono, wrapPcm16AsWavBytes } from '../src/services/webTtsService';
 import { splitIndonesianTextForTts } from '../worker/ttsHandler';
+import {
+  applySmartDurationsToScenes,
+  estimateNarrationDurationSec,
+  resolveEffectiveSceneDurationSec,
+} from '../src/utils/sceneDuration';
+import { parseVisionAssignmentsJson } from '../src/services/smartSceneMatcher';
 import { INDONESIAN_VOICE_PRESETS } from '../src/utils/indonesianVoices';
 import { renderSceneFrame } from '../src/services/videoCanvasRenderer';
 import {
@@ -696,7 +704,7 @@ describe('Ekspor Video Per Adegan, Full Video, Video Terpisah, Audio, Subtitle &
       async resume() {}
       async close() {}
       async decodeAudioData() {
-        return { duration: 1.5 };
+        return { duration: 0.18 };
       }
       createMediaStreamDestination() {
         return { stream: { getAudioTracks: () => [fakeTrack] } };
@@ -1567,6 +1575,34 @@ describe('Presisi Garis Putih, Abaikan Garis Dalam Foto & Grid 16:9 / 640×450',
     // saran susunan grid 10 kotak lanskap 16:9
     const suggested = suggestGridDimensionsForCount(1600, 360, 10, 16 / 9);
     expect(suggested).toEqual({ rows: 2, cols: 5 });
+
+    // Inferensi otomatis jumlah foto dari posisi & ukuran Kotak #1 (tanpa pilih jumlah manual)
+    const inferred2x5 = inferGridCountFromBox(3256, 938, {
+      x: 12,
+      y: 14,
+      width: 640,
+      height: 450,
+      gapX: 8,
+      gapY: 10,
+    });
+    expect(inferred2x5).toEqual({ rows: 2, cols: 5, maxBoxes: 10 });
+
+    const inferred5x2 = inferGridCountFromBox(1280, 2250, {
+      x: 0,
+      y: 0,
+      width: 640,
+      height: 450,
+      gapX: 0,
+      gapY: 0,
+    });
+    expect(inferred5x2).toEqual({ rows: 5, cols: 2, maxBoxes: 10 });
+
+    const inferredFromDetected = inferTemplateFromDetectedRects(rects10, 3256, 938);
+    expect(inferredFromDetected.rows).toBe(2);
+    expect(inferredFromDetected.cols).toBe(5);
+    expect(inferredFromDetected.maxBoxes).toBe(10);
+    expect(inferredFromDetected.gapX).toBe(8);
+    expect(inferredFromDetected.gapY).toBe(10);
   });
 });
 
@@ -1602,6 +1638,43 @@ describe('Konversi PCM ke WAV untuk Web Gemini TTS (webTtsService)', () => {
       expect(c.length).toBeLessThanOrEqual(100);
     }
     expect(chunks.join(' ')).toBe(longStory);
+  });
+});
+
+describe('Pencocokan Pintar Gambar & Durasi Narasi (sceneDuration + smartSceneMatcher)', () => {
+  it('menjaga durasi adegan minimal sepanjang audio narasi agar suara tidak terpotong', () => {
+    const estimated = estimateNarrationDurationSec(
+      'Di langit yang diam, ada rahasia yang tidak diketahui manusia. Satu bintang jatuh perlahan.',
+      1.0,
+    );
+    expect(estimated).toBeGreaterThan(4.5);
+    expect(estimated).toBeLessThan(15);
+
+    const effective = resolveEffectiveSceneDurationSec(
+      { durationSec: 3.0, audioDurationSec: 6.2, narrationText: 'Narasi panjang', subtitleText: '' },
+      null,
+      1.0,
+    );
+    expect(effective).toBeGreaterThanOrEqual(6.5);
+
+    const proj = createEmptyProject('Uji Durasi');
+    proj.scenes[0].narrationText = 'Halo semuanya, hari ini kita belajar kisah inspiratif yang sangat menyentuh hati.';
+    proj.scenes[0].durationSec = 2.0;
+    proj.scenes[0].audioDurationSec = 7.4;
+    const fitted = applySmartDurationsToScenes(proj.scenes, 1.0);
+    expect(fitted.adjustedCount).toBeGreaterThanOrEqual(1);
+    expect(fitted.scenes[0].durationSec).toBeCloseTo(7.8, 0);
+  });
+
+  it('mem-parsing JSON pencocokan gambar AI dengan pemetaan unik 1-ke-1 tanpa duplikat', () => {
+    const raw =
+      '```json\n{"assignments":[{"sceneNumber":1,"imageNumber":2,"reason":"langit malam"},{"sceneNumber":2,"imageNumber":2,"reason":"duplikat"},{"sceneNumber":3,"imageNumber":1,"reason":"kota"}]}\n```';
+    const mapped = parseVisionAssignmentsJson(raw, 3, 3);
+    expect(mapped).toHaveLength(3);
+    const chosenImages = new Set(mapped.map((m) => m.imageIndex));
+    expect(chosenImages.size).toBe(3);
+    expect(mapped[0].imageIndex).toBe(1);
+    expect(mapped[2].imageIndex).toBe(0);
   });
 });
 

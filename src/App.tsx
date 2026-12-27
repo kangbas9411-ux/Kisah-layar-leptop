@@ -440,6 +440,8 @@ export const App: React.FC = () => {
     speakAndApplySelectedVoice,
     stopVoiceAudioPlayback,
     generateAllTextsAndVoices,
+    fitAllSceneDurationsToNarration,
+    smartMatchProjectImagesAndDurations,
   } = useAutoStudioActions({
     project,
     onUpdateProject: updateProject,
@@ -625,6 +627,8 @@ export const App: React.FC = () => {
             onSynthesizeSceneVoice={synthesizeVoiceWavForScene}
             onSynthesizeAllVoices={synthesizeVoiceWavForAllScenes}
             onCancelTts={cancelTtsBatch}
+            onSmartMatchImages={smartMatchProjectImagesAndDurations}
+            onFitDurations={fitAllSceneDurationsToNarration}
             onFullVideoGenerated={handleFullVideoGenerated}
             globalRenderProgress={globalRenderProgress}
             onCancelGlobalRender={() => globalRenderAbortRef.current?.abort()}
@@ -644,6 +648,8 @@ export const App: React.FC = () => {
             onNotify={showToast}
             onGenerateGeminiText={generateAutoTextWithGemini}
             onSynthesizeAllVoices={synthesizeVoiceWavForAllScenes}
+            onSmartMatchImages={smartMatchProjectImagesAndDurations}
+            onFitDurations={fitAllSceneDurationsToNarration}
             onGoToVideoStudio={() => navigateTo('video')}
           />
         )}

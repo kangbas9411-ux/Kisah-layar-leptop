@@ -37,6 +37,7 @@ import {
 } from '../services/videoExportService';
 import { formatBytes } from '../utils/format';
 import { getMotionLabel } from '../utils/motionMath';
+import { resolveEffectiveSceneDurationSec } from '../utils/sceneDuration';
 
 interface VideoStudioPageProps {
   project: StudioProject;
@@ -78,6 +79,8 @@ interface VideoStudioPageProps {
     options?: { onlyMissing?: boolean },
   ) => Promise<number>;
   onCancelTts?: () => void;
+  onSmartMatchImages?: () => Promise<void>;
+  onFitDurations?: () => void;
   onFullVideoGenerated: (video: ExportedVideoFile) => void;
   globalRenderProgress?: ExportProgressState;
   onCancelGlobalRender?: () => void;
@@ -151,6 +154,8 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
   onSynthesizeSceneVoice,
   onSynthesizeAllVoices,
   onCancelTts,
+  onSmartMatchImages,
+  onFitDurations,
   onFullVideoGenerated,
   globalRenderProgress,
   onCancelGlobalRender,
@@ -317,7 +322,11 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
       return;
     }
 
-    const totalSceneDur = Math.max(0.5, activeScene.durationSec);
+    const totalSceneDur = resolveEffectiveSceneDurationSec(
+      activeScene,
+      activeScene.audioDurationSec,
+      project.voicePreference.rate,
+    );
     const initialOffset = flowElapsedSec >= totalSceneDur ? 0 : flowElapsedSec;
     playStartWallRef.current = performance.now() - initialOffset * 1000;
 
@@ -350,7 +359,17 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
 
     const tick = () => {
       const elapsed = (performance.now() - playStartWallRef.current) / 1000;
-      if (elapsed >= totalSceneDur) {
+      const voiceEl = voiceAudioElRef.current;
+      const voiceStillPlaying =
+        Boolean(activeScene.audioBlobId) &&
+        voiceEl !== null &&
+        !voiceEl.paused &&
+        !voiceEl.ended &&
+        Number.isFinite(voiceEl.duration) &&
+        voiceEl.duration > 0 &&
+        voiceEl.currentTime < voiceEl.duration - 0.08;
+
+      if (elapsed >= totalSceneDur && !voiceStillPlaying) {
         if (safeIdx < project.scenes.length - 1) {
           setFlowElapsedSec(0);
           onSelectSceneIndex(safeIdx + 1);
@@ -373,7 +392,7 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlayingFlow, safeIdx, activeScene?.id, activeScene?.durationSec, bgMusicUrl, cachedAudioUrls]);
+  }, [isPlayingFlow, safeIdx, activeScene?.id, activeScene?.durationSec, activeScene?.audioDurationSec, project.voicePreference.rate, bgMusicUrl, cachedAudioUrls]);
 
   // Reset elapsed when manually changing scene while paused
   const selectScene = (idx: number) => {
@@ -825,6 +844,8 @@ export const VideoStudioPage: React.FC<VideoStudioPageProps> = ({
             onSynthesizeSceneVoice={onSynthesizeSceneVoice}
             onSynthesizeAllVoices={onSynthesizeAllVoices}
             onCancelTts={onCancelTts}
+            onSmartMatchImages={onSmartMatchImages}
+            onFitDurations={onFitDurations}
           />
         </aside>
       </div>

@@ -25,6 +25,7 @@ const GEMINI_REST_MODELS = [
 ];
 
 let webGeminiBlockedUntilMs = 0;
+let userKeyBlockedUntilMs = 0;
 let lastBlockReason = '';
 let serverTtsUnavailableUntilMs = 0;
 let lastTtsEngineUsed = '';
@@ -39,12 +40,22 @@ export function getWebGeminiTtsBlockReason(): string {
 
 export function clearWebGeminiTtsBlock(): void {
   webGeminiBlockedUntilMs = 0;
+  userKeyBlockedUntilMs = 0;
   lastBlockReason = '';
   serverTtsUnavailableUntilMs = 0;
 }
 
 export function getLastWebTtsEngineUsed(): string {
   return lastTtsEngineUsed;
+}
+
+export function formatWebTtsEngineLabel(engine: string): string {
+  if (!engine) return '';
+  if (engine.startsWith('google-id-free')) return 'Cloudflare TTS Gratis';
+  if (engine.startsWith('gemini-rest:')) return 'Cloudflare Gemini AI';
+  if (engine.startsWith('gemini-key:')) return 'Gemini AI (Kunci Pribadi)';
+  if (engine.startsWith('firebase-ai:')) return 'Gemini AI (Firebase)';
+  return engine;
 }
 
 export function getStoredUserGeminiApiKey(): string {
@@ -76,8 +87,9 @@ export function clearStoredUserGeminiApiKey(): void {
 }
 
 export function isAllWebTtsBlocked(): boolean {
-  const hasUserKey = Boolean(getStoredUserGeminiApiKey());
-  if (hasUserKey) return false;
+  const hasUsableUserKey =
+    Boolean(getStoredUserGeminiApiKey()) && Date.now() >= userKeyBlockedUntilMs;
+  if (hasUsableUserKey) return false;
   return isWebGeminiTtsTemporarilyBlocked() && Date.now() < serverTtsUnavailableUntilMs;
 }
 
@@ -617,21 +629,29 @@ export async function synthesizeWebSpeechAudioWav(
   const pitch = Number.isFinite(params.pitch) ? Number(params.pitch) : 1;
   const languageCode = params.languageCode || 'id-ID';
 
-  // Tier 1: Direct Gemini REST API with user's optional API key (works on every browser & domain)
-  const userApiKey = getStoredUserGeminiApiKey();
-  if (userApiKey) {
-    const res = await synthesizeViaDirectGeminiApiKey(
-      userApiKey,
-      cleanText,
-      voiceName,
-      rate,
-      languageCode,
-    );
-    lastTtsEngineUsed = res.engine;
-    return res;
-  }
-
   const errors: string[] = [];
+
+  // Tier 1: Direct Gemini REST API with user's optional API key (falls through on 429/error!)
+  const userApiKey = getStoredUserGeminiApiKey();
+  if (userApiKey && Date.now() >= userKeyBlockedUntilMs) {
+    try {
+      const res = await synthesizeViaDirectGeminiApiKey(
+        userApiKey,
+        cleanText,
+        voiceName,
+        rate,
+        languageCode,
+      );
+      lastTtsEngineUsed = res.engine;
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('429') || msg.includes('401') || msg.includes('403') || msg.toLowerCase().includes('kuota')) {
+        userKeyBlockedUntilMs = Date.now() + 2 * 60_000;
+      }
+      errors.push(msg);
+    }
+  }
 
   // Tier 2: Same-origin Cloudflare Workers / Pages /api/tts endpoint (free, zero API key needed)
   try {

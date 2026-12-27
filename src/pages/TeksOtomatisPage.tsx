@@ -24,6 +24,8 @@ interface TeksOtomatisPageProps {
     sceneCountOverride?: number;
   }) => Promise<unknown>;
   onSynthesizeAllVoices: () => Promise<number>;
+  onSmartMatchImages?: () => Promise<void>;
+  onFitDurations?: () => void;
   onGoToVideoStudio: () => void;
 }
 
@@ -41,6 +43,8 @@ export const TeksOtomatisPage: React.FC<TeksOtomatisPageProps> = ({
   onNotify,
   onGenerateGeminiText,
   onSynthesizeAllVoices,
+  onSmartMatchImages,
+  onFitDurations,
   onGoToVideoStudio,
 }) => {
   const [subTab, setSubTab] = useState<'ai' | 'cerita' | 'subtitle'>('ai');
@@ -180,6 +184,33 @@ export const TeksOtomatisPage: React.FC<TeksOtomatisPageProps> = ({
               <Volume2 size={16} />
               <span>2. Buat Audio Suara Otomatis Semua Adegan</span>
             </button>
+
+            {(onSmartMatchImages || onFitDurations) && (
+              <div className="row-wrap" style={{ gap: 8 }}>
+                {onSmartMatchImages && (
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    style={{ flex: '1 1 240px' }}
+                    disabled={aiBusy || ttsBusy}
+                    onClick={() => void onSmartMatchImages()}
+                  >
+                    <Sparkles size={16} />
+                    <span>3. Cocokkan Gambar &amp; Durasi Pintar (AI)</span>
+                  </button>
+                )}
+                {onFitDurations && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={aiBusy || ttsBusy}
+                    onClick={onFitDurations}
+                  >
+                    <span>Paskan Durasi Saja</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="divider" />
@@ -193,7 +224,9 @@ export const TeksOtomatisPage: React.FC<TeksOtomatisPageProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="badge badge-success">Adegan {idx + 1}</span>
                   <span className="badge">
-                    {sc.audioBlobId ? `Audio Siap (${sc.durationSec.toFixed(1)} dtk)` : 'Belum Audio'}
+                    {sc.audioBlobId
+                      ? `Audio Siap (${sc.durationSec.toFixed(1)} dtk)`
+                      : `Durasi ${sc.durationSec.toFixed(1)} dtk`}
                   </span>
                 </div>
                 <textarea

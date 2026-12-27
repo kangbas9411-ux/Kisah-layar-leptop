@@ -15,6 +15,7 @@ import { getSynthesizedMusicWavBlob } from './musicSynthService';
 import { getMediaBlobFromDb } from './projectDb';
 import { renderSceneFrame } from './videoCanvasRenderer';
 import { fixVideoContainerDuration } from './videoDurationFixer';
+import { resolveEffectiveSceneDurationSec } from '../utils/sceneDuration';
 
 export interface VideoCodecCapability {
   supported: boolean;
@@ -645,10 +646,14 @@ async function renderScenesToVideoBlobSingleAttempt(
       audioDestination.stream.getAudioTracks().forEach((track) => combinedStream.addTrack(track));
     }
 
-    const totalDurationSec = assetsList.reduce(
-      (sum, item) => sum + Math.max(0.5, item.scene.durationSec),
-      0,
+    const effectiveDurations = assetsList.map((item) =>
+      resolveEffectiveSceneDurationSec(
+        item.scene,
+        item.audioBuffer?.duration ?? null,
+        project.voicePreference.rate,
+      ),
     );
+    const totalDurationSec = effectiveDurations.reduce((sum, dur) => sum + dur, 0);
 
     const recorderOptions: MediaRecorderOptions = {};
     if (attempt.mimeType) {
@@ -720,8 +725,9 @@ async function renderScenesToVideoBlobSingleAttempt(
         activeSources.push(musicSource);
       }
 
-      for (const asset of assetsList) {
-        const sceneDur = Math.max(0.5, asset.scene.durationSec);
+      for (let aIdx = 0; aIdx < assetsList.length; aIdx += 1) {
+        const asset = assetsList[aIdx];
+        const sceneDur = effectiveDurations[aIdx];
         if (asset.audioBuffer) {
           const source = audioCtx.createBufferSource();
           source.buffer = asset.audioBuffer;
@@ -745,8 +751,9 @@ async function renderScenesToVideoBlobSingleAttempt(
     // Precompute cumulative scene time windows
     const windows: Array<{ startSec: number; endSec: number; asset: LoadedSceneAssets }> = [];
     let acc = 0;
-    for (const asset of assetsList) {
-      const dur = Math.max(0.5, asset.scene.durationSec);
+    for (let aIdx = 0; aIdx < assetsList.length; aIdx += 1) {
+      const asset = assetsList[aIdx];
+      const dur = effectiveDurations[aIdx];
       windows.push({ startSec: acc, endSec: acc + dur, asset });
       acc += dur;
     }

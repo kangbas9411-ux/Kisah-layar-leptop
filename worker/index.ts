@@ -1,3 +1,4 @@
+import { handleAiMatchRequest } from './aiMatchHandler';
 import { handleTtsApiRequest, type TtsWorkerEnv } from './ttsHandler';
 
 interface WorkerEnv extends TtsWorkerEnv {
@@ -11,6 +12,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/api/tts' || url.pathname === '/api/tts/') {
       return handleTtsApiRequest(request, env);
+    }
+    if (url.pathname === '/api/ai-match' || url.pathname === '/api/ai-match/') {
+      return handleAiMatchRequest(request, env);
     }
     return env.ASSETS.fetch(request);
   },

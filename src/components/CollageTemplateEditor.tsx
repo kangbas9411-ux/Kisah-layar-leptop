@@ -1,22 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
   CheckCheck,
   Hand,
   Layers,
   Maximize2,
-  Minus,
   Move,
-  Plus,
   RotateCcw,
+  Sparkles,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import type { CollageCutRect } from '../types/studio';
 import {
   formatAspectRatioLabel,
+  inferGridCountFromBox,
   replicateTemplateBoxAcrossGrid,
-  suggestGridDimensionsForCount,
 } from '../utils/collageMath';
 
 export interface CollageTemplateState {
@@ -42,6 +40,7 @@ interface CollageTemplateEditorProps {
   onChangeTemplate: (next: CollageTemplateState) => void;
   onApplyAll: (rects: CollageCutRect[], template: CollageTemplateState) => void;
   onApplyAllCategories?: (template: CollageTemplateState) => void;
+  onAutoDetect?: () => void;
 }
 
 type DragMode =
@@ -95,6 +94,7 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
   onChangeTemplate,
   onApplyAll,
   onApplyAllCategories,
+  onAutoDetect,
 }) => {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -112,6 +112,31 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
 
   const safeW = Math.max(1, imageWidth);
   const safeH = Math.max(1, imageHeight);
+
+  const buildWithAutoCount = useCallback(
+    (
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      gapX: number,
+      gapY: number,
+    ): CollageTemplateState => {
+      const inferred = inferGridCountFromBox(safeW, safeH, { x, y, width, height, gapX, gapY });
+      return {
+        x,
+        y,
+        width,
+        height,
+        gapX,
+        gapY,
+        rows: inferred.rows,
+        cols: inferred.cols,
+        maxBoxes: inferred.maxBoxes,
+      };
+    },
+    [safeH, safeW],
+  );
 
   // Base fit dimensions so the full collage starts crisp & completely visible inside the viewport
   const baseDisplay = useMemo(() => {
@@ -632,7 +657,9 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
         drag.gapRow > 0
           ? Math.max(0, Math.min(400, Math.round((o.gapY + dy / drag.gapRow) * 2) / 2))
           : o.gapY;
-      onChangeTemplate({ ...template, gapX: nextGapX, gapY: nextGapY });
+      onChangeTemplate(
+        buildWithAutoCount(template.x, template.y, template.width, template.height, nextGapX, nextGapY),
+      );
       return;
     }
 
@@ -660,7 +687,9 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
       }
     }
 
-    onChangeTemplate({ ...template, x, y, width, height });
+    onChangeTemplate(
+      buildWithAutoCount(x, y, width, height, template.gapX, template.gapY),
+    );
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -679,44 +708,6 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
     }
   };
 
-  const setCountPreset = (count: number) => {
-    const safeCount = Math.max(1, Math.min(100, Math.round(count) || 1));
-    const currentAspect = template.width > 0 && template.height > 0 ? template.width / template.height : 1;
-    const { rows, cols } = suggestGridDimensionsForCount(safeW, safeH, safeCount, currentAspect);
-    const nextW = Math.max(MIN_BOX_SIZE, Math.round((safeW - template.x * 2 - template.gapX * (cols - 1)) / cols));
-    const nextH = Math.max(MIN_BOX_SIZE, Math.round((safeH - template.y * 2 - template.gapY * (rows - 1)) / rows));
-    onChangeTemplate({
-      ...template,
-      rows,
-      cols,
-      maxBoxes: safeCount,
-      width: Math.min(safeW, nextW),
-      height: Math.min(safeH, nextH),
-    });
-  };
-
-  const stepRows = (delta: number) => {
-    const rows = Math.max(1, Math.min(20, template.rows + delta));
-    const nextH = Math.max(MIN_BOX_SIZE, Math.round((safeH - template.y * 2 - template.gapY * (rows - 1)) / rows));
-    onChangeTemplate({
-      ...template,
-      rows,
-      maxBoxes: rows * template.cols,
-      height: Math.min(safeH - template.y, nextH),
-    });
-  };
-
-  const stepCols = (delta: number) => {
-    const cols = Math.max(1, Math.min(20, template.cols + delta));
-    const nextW = Math.max(MIN_BOX_SIZE, Math.round((safeW - template.x * 2 - template.gapX * (cols - 1)) / cols));
-    onChangeTemplate({
-      ...template,
-      cols,
-      maxBoxes: template.rows * cols,
-      width: Math.min(safeW - template.x, nextW),
-    });
-  };
-
   const applySymmetricGapFromBox = () => {
     const cols = Math.max(1, template.cols);
     const rows = Math.max(1, template.rows);
@@ -728,46 +719,39 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
       rows > 1
         ? Math.max(0, Math.round(((safeH - template.y * 2 - template.height * rows) / (rows - 1)) * 2) / 2)
         : 0;
-    onChangeTemplate({ ...template, gapX, gapY });
+    onChangeTemplate({ ...template, gapX, gapY, maxBoxes: rows * cols });
   };
 
   const fitAspectToCurrentBox = (ratio: number) => {
     const nextH = Math.max(MIN_BOX_SIZE, Math.round(template.width / ratio));
     if (nextH <= safeH) {
-      onChangeTemplate({
-        ...template,
-        height: nextH,
-        y: Math.min(template.y, Math.max(0, safeH - nextH)),
-      });
+      const nextY = Math.min(template.y, Math.max(0, safeH - nextH));
+      onChangeTemplate(
+        buildWithAutoCount(template.x, nextY, template.width, nextH, template.gapX, template.gapY),
+      );
     } else {
       const clampedH = Math.min(safeH, template.height);
       const nextW = Math.max(MIN_BOX_SIZE, Math.min(safeW, Math.round(clampedH * ratio)));
-      onChangeTemplate({
-        ...template,
-        width: nextW,
-        height: clampedH,
-        x: Math.min(template.x, Math.max(0, safeW - nextW)),
-        y: Math.min(template.y, Math.max(0, safeH - clampedH)),
-      });
+      const nextX = Math.min(template.x, Math.max(0, safeW - nextW));
+      const nextY = Math.min(template.y, Math.max(0, safeH - clampedH));
+      onChangeTemplate(
+        buildWithAutoCount(nextX, nextY, nextW, clampedH, template.gapX, template.gapY),
+      );
     }
   };
 
   const handleResetViewAndBox = () => {
+    setZoom(1);
+    setPan(clampPan(0, 0, 1));
+    if (onAutoDetect) {
+      onAutoDetect();
+      return;
+    }
     const cols = Math.max(1, template.cols);
     const rows = Math.max(1, template.rows);
     const boxW = Math.max(MIN_BOX_SIZE, Math.floor(safeW / cols));
     const boxH = Math.max(MIN_BOX_SIZE, Math.floor(safeH / rows));
-    onChangeTemplate({
-      ...template,
-      x: 0,
-      y: 0,
-      width: boxW,
-      height: boxH,
-      gapX: 0,
-      gapY: 0,
-    });
-    setZoom(1);
-    setPan(clampPan(0, 0, 1));
+    onChangeTemplate(buildWithAutoCount(0, 0, boxW, boxH, 0, 0));
   };
 
   const handleApplyClick = () => {
@@ -778,29 +762,10 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
     onApplyAll(cutRects, template);
   };
 
-  const stepperStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    background: 'rgba(15, 23, 32, 0.9)',
-    border: '1px solid var(--border-subtle)',
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  };
-
-  const stepperBtnStyle: React.CSSProperties = {
-    minWidth: 42,
-    minHeight: 40,
-    padding: 0,
-    display: 'grid',
-    placeItems: 'center',
-  };
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Langkah 1: Pilih Jumlah Kotak & Susunan (Cukup Ketuk − / +, Tanpa Ketik Angka) */}
-      <div className="scene-card-item selected" style={{ gap: 10 }}>
+      {/* Ringkasan Pintar Otomatis (tanpa pilih jumlah kotak manual) */}
+      <div className="scene-card-item selected" style={{ gap: 8 }}>
         <div
           style={{
             display: 'flex',
@@ -810,135 +775,38 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
             gap: 8,
           }}
         >
-          <strong style={{ fontSize: '0.92rem' }}>1. Pilih Jumlah Kotak (Cukup Ketuk)</strong>
-          {categoryLabel && <span className="badge badge-cyan">{categoryLabel}</span>}
-        </div>
-
-        <div className="row-wrap" style={{ gap: 6, alignItems: 'center' }}>
-          {[4, 6, 9, 10, 12, 16, 20, 25, 30].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className={`scene-chip ${template.maxBoxes === preset ? 'active' : ''}`}
-              style={{ minHeight: 38, minWidth: 44, padding: '6px 12px', fontSize: '0.84rem', fontWeight: 700 }}
-              onClick={() => setCountPreset(preset)}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid-3" style={{ gap: 8 }}>
-          <div className="field-group" style={{ gap: 4 }}>
-            <span className="field-label">Jumlah Kotak</span>
-            <div style={stepperStyle}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Kurangi jumlah kotak"
-                onClick={() => setCountPreset(template.maxBoxes - 1)}
-                disabled={template.maxBoxes <= 1}
-              >
-                <Minus size={16} />
-              </button>
-              <strong style={{ fontSize: '1rem', minWidth: 28, textAlign: 'center' }}>
-                {template.maxBoxes}
-              </strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Tambah jumlah kotak"
-                onClick={() => setCountPreset(template.maxBoxes + 1)}
-                disabled={template.maxBoxes >= 100}
-              >
-                <Plus size={16} />
-              </button>
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <strong style={{ fontSize: '0.94rem', color: '#6ee7b7' }}>
+              Terdeteksi Otomatis: {previewRects.length} Foto
+            </strong>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+              Susunan otomatis{' '}
+              <strong style={{ color: '#e2e8f0' }}>
+                {template.rows} baris × {template.cols} kolom
+              </strong>{' '}
+              — dihitung sendiri dari garis kolase &amp; ukuran kotak #1.
+            </span>
           </div>
 
-          <div className="field-group" style={{ gap: 4 }}>
-            <span className="field-label">Baris (Ke Bawah)</span>
-            <div style={stepperStyle}>
+          <div className="row-wrap" style={{ gap: 6, alignItems: 'center' }}>
+            {categoryLabel && <span className="badge badge-cyan">{categoryLabel}</span>}
+            {onAutoDetect && (
               <button
                 type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Kurangi baris"
-                onClick={() => stepRows(-1)}
-                disabled={template.rows <= 1}
+                className="btn btn-sm btn-primary"
+                style={{ minHeight: 38 }}
+                disabled={processing}
+                onClick={onAutoDetect}
               >
-                <Minus size={16} />
+                <Sparkles size={14} />
+                <span>Deteksi Garis Otomatis</span>
               </button>
-              <strong style={{ fontSize: '1rem', minWidth: 28, textAlign: 'center' }}>
-                {template.rows}
-              </strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Tambah baris"
-                onClick={() => stepRows(1)}
-                disabled={template.rows >= 20}
-              >
-                <Plus size={16} />
-              </button>
-            </div>
+            )}
           </div>
-
-          <div className="field-group" style={{ gap: 4 }}>
-            <span className="field-label">Kolom (Ke Samping)</span>
-            <div style={stepperStyle}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Kurangi kolom"
-                onClick={() => stepCols(-1)}
-                disabled={template.cols <= 1}
-              >
-                <Minus size={16} />
-              </button>
-              <strong style={{ fontSize: '1rem', minWidth: 28, textAlign: 'center' }}>
-                {template.cols}
-              </strong>
-              <button
-                type="button"
-                className="btn btn-sm"
-                style={stepperBtnStyle}
-                aria-label="Tambah kolom"
-                onClick={() => stepCols(1)}
-                disabled={template.cols >= 20}
-              >
-                <Plus size={16} />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="row-wrap" style={{ gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
-            Susunan aktif: <strong style={{ color: '#e2e8f0' }}>{template.rows} baris × {template.cols} kolom</strong>
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm btn-ghost"
-            onClick={() =>
-              onChangeTemplate({
-                ...template,
-                rows: template.cols,
-                cols: template.rows,
-              })
-            }
-          >
-            <ArrowLeftRight size={14} />
-            <span>Tukar Baris ↔ Kolom</span>
-          </button>
         </div>
       </div>
 
-      {/* Langkah 2: Atur Langsung di Gambar Pakai Jari */}
+      {/* Atur Langsung di Gambar Pakai Jari */}
       <div className="scene-card-item" style={{ gap: 10 }}>
         <div
           style={{
@@ -951,7 +819,7 @@ export const CollageTemplateEditor: React.FC<CollageTemplateEditorProps> = ({
         >
           <div>
             <strong style={{ fontSize: '0.92rem' }}>
-              2. Atur Langsung Pakai Jari (<span style={{ color: '#fbbf24' }}>#1 Kuning</span>)
+              Atur Langsung Pakai Jari (<span style={{ color: '#fbbf24' }}>#1 Kuning</span>)
             </strong>
             <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 2 }}>
               Geser kotak kuning, tarik titik bulat untuk besar/kecil,{' '}

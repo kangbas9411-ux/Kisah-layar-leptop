@@ -429,3 +429,175 @@ export function replicateTemplateBoxAcrossGrid(
   return rects;
 }
 
+export interface InferredGridCount {
+  rows: number;
+  cols: number;
+  maxBoxes: number;
+}
+
+/**
+ * Automatically infers how many rows, columns, and total photos fit cleanly inside
+ * an image given reference Box #1's position/size and spacing (gapX/gapY).
+ */
+export function inferGridCountFromBox(
+  imageWidth: number,
+  imageHeight: number,
+  box: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    gapX: number;
+    gapY: number;
+  },
+): InferredGridCount {
+  const safeW = Math.max(1, Math.round(imageWidth));
+  const safeH = Math.max(1, Math.round(imageHeight));
+  const boxW = Math.max(8, Math.round(box.width));
+  const boxH = Math.max(8, Math.round(box.height));
+  const startX = Math.max(0, Math.min(safeW - 1, Math.round(box.x)));
+  const startY = Math.max(0, Math.min(safeH - 1, Math.round(box.y)));
+  const gapX = Math.max(0, Number.isFinite(box.gapX) ? box.gapX : 0);
+  const gapY = Math.max(0, Number.isFinite(box.gapY) ? box.gapY : 0);
+
+  // Allow slight edge rounding / border margin tolerance without spawning clipped slivers
+  const tolX = Math.max(6, Math.min(24, Math.round(boxW * 0.08)));
+  const tolY = Math.max(6, Math.min(24, Math.round(boxH * 0.08)));
+
+  const stepX = Math.max(8, boxW + gapX);
+  const stepY = Math.max(8, boxH + gapY);
+
+  const cols = Math.max(1, Math.min(20, Math.floor((safeW - startX + gapX + tolX) / stepX)));
+  const rows = Math.max(1, Math.min(20, Math.floor((safeH - startY + gapY + tolY) / stepY)));
+
+  return {
+    rows,
+    cols,
+    maxBoxes: rows * cols,
+  };
+}
+
+function computeMedian(values: number[], fallback: number): number {
+  if (values.length === 0) return fallback;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/**
+ * Converts auto-detected collage panel rectangles into a smart initial template
+ * (Box #1 + median spacing + exact detected row/col/photo count).
+ */
+export function inferTemplateFromDetectedRects(
+  rects: Array<{ x: number; y: number; width: number; height: number }>,
+  imageWidth: number,
+  imageHeight: number,
+): TemplateBoxSpec & { rows: number; cols: number; maxBoxes: number } {
+  const safeW = Math.max(1, Math.round(imageWidth));
+  const safeH = Math.max(1, Math.round(imageHeight));
+
+  if (rects.length === 0) {
+    return {
+      x: 0,
+      y: 0,
+      width: Math.max(16, Math.floor(safeW / 2)),
+      height: Math.max(16, Math.floor(safeH / 2)),
+      rows: 2,
+      cols: 2,
+      gapX: 0,
+      gapY: 0,
+      maxBoxes: 4,
+    };
+  }
+
+  if (rects.length === 1) {
+    const r = rects[0];
+    return {
+      x: Math.max(0, Math.round(r.x)),
+      y: Math.max(0, Math.round(r.y)),
+      width: Math.max(16, Math.min(safeW, Math.round(r.width))),
+      height: Math.max(16, Math.min(safeH, Math.round(r.height))),
+      rows: 1,
+      cols: 1,
+      gapX: 0,
+      gapY: 0,
+      maxBoxes: 1,
+    };
+  }
+
+  // Group rectangles into horizontal rows by center-Y similarity
+  const typicalH = computeMedian(
+    rects.map((r) => r.height),
+    safeH / 2,
+  );
+  const rowTol = Math.max(12, typicalH * 0.45);
+  const byY = [...rects].sort((a, b) => a.y - b.y || a.x - b.x);
+  const rowGroups: Array<Array<{ x: number; y: number; width: number; height: number }>> = [];
+
+  for (const r of byY) {
+    const cy = r.y + r.height / 2;
+    const match = rowGroups.find((g) => {
+      const gCy = g.reduce((sum, item) => sum + item.y + item.height / 2, 0) / g.length;
+      return Math.abs(cy - gCy) <= rowTol;
+    });
+    if (match) {
+      match.push(r);
+    } else {
+      rowGroups.push([r]);
+    }
+  }
+
+  for (const g of rowGroups) {
+    g.sort((a, b) => a.x - b.x);
+  }
+  rowGroups.sort((a, b) => (a[0]?.y ?? 0) - (b[0]?.y ?? 0));
+
+  const first = rowGroups[0][0];
+  const rows = Math.max(1, Math.min(20, rowGroups.length));
+  const cols = Math.max(
+    1,
+    Math.min(
+      20,
+      rowGroups.reduce((maxC, g) => Math.max(maxC, g.length), 1),
+    ),
+  );
+
+  const width = Math.max(16, Math.min(safeW, Math.round(computeMedian(rects.map((r) => r.width), first.width))));
+  const height = Math.max(16, Math.min(safeH, Math.round(computeMedian(rects.map((r) => r.height), first.height))));
+  const startX = Math.max(0, Math.min(safeW - width, Math.round(first.x)));
+  const startY = Math.max(0, Math.min(safeH - height, Math.round(first.y)));
+
+  const hGaps: number[] = [];
+  for (const g of rowGroups) {
+    for (let c = 0; c < g.length - 1; c += 1) {
+      const gap = g[c + 1].x - (g[c].x + g[c].width);
+      if (gap >= -4 && gap <= safeW * 0.25) hGaps.push(Math.max(0, gap));
+    }
+  }
+  const vGaps: number[] = [];
+  for (let r = 0; r < rowGroups.length - 1; r += 1) {
+    const curRow = rowGroups[r];
+    const nextRow = rowGroups[r + 1];
+    const curBottom = computeMedian(curRow.map((it) => it.y + it.height), 0);
+    const nextTop = computeMedian(nextRow.map((it) => it.y), 0);
+    const gap = nextTop - curBottom;
+    if (gap >= -4 && gap <= safeH * 0.25) vGaps.push(Math.max(0, gap));
+  }
+
+  const gapX = Math.round(computeMedian(hGaps, 0) * 2) / 2;
+  const gapY = Math.round(computeMedian(vGaps, 0) * 2) / 2;
+  const maxBoxes = Math.min(rows * cols, rects.length);
+
+  return {
+    x: startX,
+    y: startY,
+    width,
+    height,
+    rows,
+    cols,
+    gapX,
+    gapY,
+    maxBoxes: maxBoxes >= 1 ? maxBoxes : rows * cols,
+  };
+}

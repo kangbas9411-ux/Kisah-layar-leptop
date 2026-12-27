@@ -20,6 +20,8 @@ import {
   resolveGeminiVoiceForSlot,
 } from '../utils/indonesianVoices';
 import { clampSceneCount, resizeScenesToCount } from '../utils/sceneResize';
+import { applySmartDurationsToScenes } from '../utils/sceneDuration';
+import { smartMatchImagesAndDurations } from '../services/smartSceneMatcher';
 
 export interface AutoStudioProgress {
   active: boolean;
@@ -710,6 +712,61 @@ export function useAutoStudioActions(params: {
     await synthesizeVoiceWavForAllScenes(workingScenes);
   }, [generateAutoTextWithGemini, project, synthesizeVoiceWavForAllScenes]);
 
+  const fitAllSceneDurationsToNarration = useCallback(() => {
+    if (!project) return;
+    const result = applySmartDurationsToScenes(project.scenes, project.voicePreference.rate);
+    onUpdateProject(
+      (prev) => ({
+        ...prev,
+        scenes: result.scenes,
+      }),
+      true,
+    );
+    onNotify(
+      'success',
+      `Durasi disesuaikan otomatis (${result.totalDurationSec.toFixed(1)} dtk total)`,
+      `${result.adjustedCount} adegan diperbarui agar gambar tampil sampai narasi selesai dibacakan.`,
+    );
+  }, [onNotify, onUpdateProject, project]);
+
+  const smartMatchProjectImagesAndDurations = useCallback(async () => {
+    if (!project || project.scenes.length === 0) return;
+    setAiBusy(true);
+    setStatusLabel('Menyiapkan pencocokan pintar gambar & narasi...');
+    try {
+      const result = await smartMatchImagesAndDurations(project, (lbl) => setStatusLabel(lbl));
+      onUpdateProject(
+        (prev) => ({
+          ...prev,
+          scenes: result.scenes,
+        }),
+        true,
+      );
+      if (result.visionUsed) {
+        onNotify(
+          'success',
+          'Gambar & durasi berhasil dipaskan otomatis!',
+          `${result.matchedCount} gambar diposisikan ulang • ${result.durationAdjustedCount} durasi adegan disesuaikan (${result.totalDurationSec.toFixed(1)} dtk total).`,
+        );
+      } else {
+        onNotify(
+          'info',
+          `Durasi disesuaikan otomatis (${result.totalDurationSec.toFixed(1)} dtk total)`,
+          result.warning || 'Semua durasi adegan kini mengikuti panjang narasi.',
+        );
+      }
+    } catch (err) {
+      onNotify(
+        'error',
+        'Gagal mencocokkan gambar & durasi',
+        err instanceof Error ? err.message : undefined,
+      );
+    } finally {
+      setAiBusy(false);
+      setStatusLabel('');
+    }
+  }, [onNotify, onUpdateProject, project]);
+
   return {
     aiBusy,
     ttsBusy,
@@ -723,5 +780,7 @@ export function useAutoStudioActions(params: {
     stopVoiceAudioPlayback,
     cancelTtsBatch,
     generateAllTextsAndVoices,
+    fitAllSceneDurationsToNarration,
+    smartMatchProjectImagesAndDurations,
   };
 }

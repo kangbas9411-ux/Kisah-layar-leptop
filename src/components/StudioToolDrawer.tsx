@@ -44,6 +44,8 @@ import {
 import { isAndroidNativeBridgeAvailable } from '../services/aiStudioBridge';
 import {
   clearStoredUserGeminiApiKey,
+  formatWebTtsEngineLabel,
+  getLastWebTtsEngineUsed,
   getStoredUserGeminiApiKey,
   setStoredUserGeminiApiKey,
 } from '../services/webTtsService';
@@ -102,6 +104,8 @@ interface StudioToolDrawerProps {
     options?: { onlyMissing?: boolean },
   ) => Promise<number>;
   onCancelTts?: () => void;
+  onSmartMatchImages?: () => Promise<void>;
+  onFitDurations?: () => void;
 }
 
 const STYLE_PRESETS = ['Otomatis', 'Promo Produk', 'Cerita Nusantara', 'Edukasi', 'Dramatis'];
@@ -125,6 +129,8 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
   onSynthesizeSceneVoice,
   onSynthesizeAllVoices,
   onCancelTts,
+  onSmartMatchImages,
+  onFitDurations,
 }) => {
   const {
     voices,
@@ -637,6 +643,34 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
           </label>
         </div>
 
+        {(onSmartMatchImages || onFitDurations) && (
+          <div className="row-wrap" style={{ gap: 8 }}>
+            {onSmartMatchImages && (
+              <button
+                type="button"
+                className="btn btn-sm btn-cyan"
+                style={{ flex: '1 1 190px' }}
+                disabled={aiBusy || ttsBusy}
+                onClick={() => void onSmartMatchImages()}
+              >
+                <Sparkles size={14} />
+                <span>Cocokkan Gambar &amp; Durasi Pintar</span>
+              </button>
+            )}
+            {onFitDurations && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={aiBusy || ttsBusy}
+                onClick={onFitDurations}
+              >
+                <Check size={14} color="#4ade80" />
+                <span>Paskan Durasi ke Narasi</span>
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="divider" />
 
         <div className="field-group">
@@ -819,6 +853,11 @@ export const StudioToolDrawer: React.FC<StudioToolDrawerProps> = ({
               >
                 Suara Terisi: {filledAudioCount} / {textScenes.length || project.scenes.length} Adegan
               </span>
+              {!isAndroidNativeBridgeAvailable() && getLastWebTtsEngineUsed() && (
+                <span className="badge badge-cyan" style={{ fontSize: '0.7rem' }}>
+                  {formatWebTtsEngineLabel(getLastWebTtsEngineUsed())}
+                </span>
+              )}
               {ttsBusy && (
                 <span style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
                   {busyStatus || 'Membuat audio suara...'}

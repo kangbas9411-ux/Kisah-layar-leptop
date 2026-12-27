@@ -36,6 +36,7 @@ import {
   computeCollageCropRects,
   computeCollageRectsByCount,
   formatAspectRatioLabel,
+  inferTemplateFromDetectedRects,
   replicateTemplateBoxAcrossGrid,
   resolveCellOutputDimensions,
   resolveCellTargetAspect,
@@ -380,7 +381,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
     [project.collageGrid],
   );
 
-  // Initialize reference box #1 cleanly whenever a collage image is opened for the first time
+  // Initialize reference box #1 & exact photo count automatically from collage lines
   useEffect(() => {
     if (!editorBlobId || !editorWidth || !editorHeight) return;
     if (templateInitBlobRef.current === editorBlobId) return;
@@ -422,33 +423,64 @@ export const KolasePage: React.FC<KolasePageProps> = ({
         cols: safeCols,
         gapX: initGapX,
         gapY: initGapY,
-        maxBoxes: desiredCount,
+        maxBoxes: safeRows * safeCols,
       });
-    } else {
-      const boxW = Math.max(
-        16,
-        Math.floor((editorWidth - initMarginX * 2 - initGapX * (safeCols - 1)) / safeCols),
-      );
-      const boxH = Math.max(
-        16,
-        Math.floor((editorHeight - initMarginY * 2 - initGapY * (safeRows - 1)) / safeRows),
-      );
-      setTemplateState({
-        x: Math.max(0, Math.min(editorWidth - boxW, initMarginX)),
-        y: Math.max(0, Math.min(editorHeight - boxH, initMarginY)),
-        width: boxW,
-        height: boxH,
-        rows: safeRows,
-        cols: safeCols,
-        gapX: initGapX,
-        gapY: initGapY,
-        maxBoxes: desiredCount,
-      });
+      return;
     }
+
+    const boxW = Math.max(
+      16,
+      Math.floor((editorWidth - initMarginX * 2 - initGapX * (safeCols - 1)) / safeCols),
+    );
+    const boxH = Math.max(
+      16,
+      Math.floor((editorHeight - initMarginY * 2 - initGapY * (safeRows - 1)) / safeRows),
+    );
+    setTemplateState({
+      x: Math.max(0, Math.min(editorWidth - boxW, initMarginX)),
+      y: Math.max(0, Math.min(editorHeight - boxH, initMarginY)),
+      width: boxW,
+      height: boxH,
+      rows: safeRows,
+      cols: safeCols,
+      gapX: initGapX,
+      gapY: initGapY,
+      maxBoxes: safeRows * safeCols,
+    });
+
+    // Automatically scan divider lines in the background so photo count & Box #1 snap cleanly
+    let cancelled = false;
+    void (async () => {
+      try {
+        const rec = await getMediaBlobFromDb(editorBlobId);
+        if (!rec || cancelled) return;
+        const detected = await detectCollagePanelsFromBlob(rec.blob, sensitivity, {
+          borderColorMode,
+          customBorderHex: borderHex,
+          strictBorderOnly,
+          insetPx,
+        });
+        if (cancelled || detected.rects.length === 0) return;
+        const inferred = inferTemplateFromDetectedRects(detected.rects, editorWidth, editorHeight);
+        setTemplateState(inferred);
+        setDetectionSummary(
+          `Terdeteksi otomatis ${inferred.maxBoxes} foto (${inferred.rows} baris × ${inferred.cols} kolom) dari garis kolase.`,
+        );
+      } catch {
+        // Keep initial fallback box cleanly if detection fails
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [
+    borderColorMode,
+    borderHex,
     editorBlobId,
     editorHeight,
     editorWidth,
+    insetPx,
     project.collageCutRects,
     project.collageGrid.gapPx,
     project.collageGrid.gapX,
@@ -459,6 +491,8 @@ export const KolasePage: React.FC<KolasePageProps> = ({
     project.collageGrid.rows,
     project.collageGrid.cols,
     project.collageTargetCount,
+    sensitivity,
+    strictBorderOnly,
     targetCellAspect,
   ]);
 
@@ -796,20 +830,46 @@ export const KolasePage: React.FC<KolasePageProps> = ({
           true,
         );
 
-        templateInitBlobRef.current = null;
+        let autoDetectedMsg = '';
+        if (firstBlobId && firstDims.width > 0 && firstDims.height > 0) {
+          try {
+            setProcessingLabel('Mendeteksi garis & jumlah foto otomatis...');
+            const firstRec = await getMediaBlobFromDb(firstBlobId);
+            if (firstRec) {
+              const detected = await detectCollagePanelsFromBlob(firstRec.blob, sensitivity, detectOptions);
+              if (detected.rects.length > 0) {
+                const inferred = inferTemplateFromDetectedRects(
+                  detected.rects,
+                  firstDims.width,
+                  firstDims.height,
+                );
+                templateInitBlobRef.current = firstBlobId;
+                setTemplateState(inferred);
+                autoDetectedMsg = `Terdeteksi otomatis ${inferred.maxBoxes} foto (${inferred.rows} baris × ${inferred.cols} kolom). `;
+              }
+            }
+          } catch {
+            templateInitBlobRef.current = null;
+          }
+        } else {
+          templateInitBlobRef.current = null;
+        }
+
         setActiveCategoryId(firstCatId);
         setDetectionSummary(
           fileList.length > 1
-            ? `${fileList.length} foto kolase siap. Atur kotak kuning (#1) pakai jari, lalu klik "Terapkan ke Semua Foto" atau potong satu per satu.`
-            : 'Gambar siap! Ketuk jumlah kotak, atur kotak kuning (#1) pakai jari, lalu klik "Lakukan untuk Semua".',
+            ? `${autoDetectedMsg}${fileList.length} foto kolase siap. Sesuaikan kotak kuning (#1) bila perlu, lalu klik "Terapkan ke Semua Foto".`
+            : `${autoDetectedMsg}Sesuaikan kotak kuning (#1) pakai jari bila perlu, lalu klik "Lakukan untuk Semua".`,
         );
         await onRefreshMediaBytes(project.id);
         onNotify(
           'info',
           fileList.length > 1
-            ? `${fileList.length} foto masuk! Atur Kotak #1 dulu.`
-            : 'Pratinjau kolase siap!',
-          'Geser & sesuaikan kotak kuning #1 pakai jari, lalu tekan "Lakukan untuk Semua".',
+            ? `${fileList.length} foto masuk! ${autoDetectedMsg ? autoDetectedMsg.trim() : 'Pratinjau siap.'}`
+            : autoDetectedMsg
+              ? autoDetectedMsg.trim()
+              : 'Pratinjau kolase siap!',
+          'Jumlah foto dihitung otomatis dari garis kolase & ukuran Kotak #1.',
         );
       } catch (err) {
         onNotify('error', 'Gagal memuat kolase', err instanceof Error ? err.message : undefined);
@@ -987,6 +1047,39 @@ export const KolasePage: React.FC<KolasePageProps> = ({
       );
     } catch (err) {
       onNotify('error', 'Gagal memotong kolase', err instanceof Error ? err.message : undefined);
+    } finally {
+      setProcessingAuto(false);
+      setProcessingLabel(null);
+    }
+  };
+
+  const handleAutoDetectTemplateForActive = async () => {
+    const targetBlobId = activeCategory?.collageBlobId ?? project.collageBlobId;
+    if (!targetBlobId) {
+      onNotify('warning', 'Pilih gambar kolase terlebih dahulu');
+      return;
+    }
+
+    setProcessingAuto(true);
+    setProcessingLabel('Mendeteksi garis & jumlah foto otomatis...');
+    try {
+      const rec = await getMediaBlobFromDb(targetBlobId);
+      if (!rec) throw new Error('File kolase tidak ditemukan di penyimpanan lokal.');
+      const dims = await probeImageDimensions(rec.blob);
+      const detected = await detectCollagePanelsFromBlob(rec.blob, sensitivity, detectOptions);
+      const inferred = inferTemplateFromDetectedRects(detected.rects, dims.width, dims.height);
+      setTemplateState(inferred);
+      const label = activeCategory?.name ?? 'Foto';
+      setDetectionSummary(
+        `${label}: Terdeteksi otomatis ${inferred.maxBoxes} foto (${inferred.rows} baris × ${inferred.cols} kolom) dari garis kolase.`,
+      );
+      onNotify(
+        'success',
+        `Terdeteksi otomatis ${inferred.maxBoxes} foto!`,
+        `Susunan ${inferred.rows} baris × ${inferred.cols} kolom siap dipotong.`,
+      );
+    } catch (err) {
+      onNotify('error', 'Gagal mendeteksi garis kolase', err instanceof Error ? err.message : undefined);
     } finally {
       setProcessingAuto(false);
       setProcessingLabel(null);
@@ -1518,8 +1611,9 @@ export const KolasePage: React.FC<KolasePageProps> = ({
 
           {editorMode === 'template' ? (
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-              Unggah gambar kolase → pratinjau langsung muncul → ketuk jumlah kotak → atur{' '}
-              <strong style={{ color: '#fbbf24' }}>kotak kuning (#1)</strong> pakai jari saja (geser, tarik titik bulat untuk besar/kecil, cubit 2 jari untuk zoom, geser kotak #2 untuk atur jarak) → tekan{' '}
+              Unggah gambar kolase → garis &amp; jumlah foto{' '}
+              <strong style={{ color: '#6ee7b7' }}>terdeteksi otomatis</strong> → atur{' '}
+              <strong style={{ color: '#fbbf24' }}>kotak kuning (#1)</strong> bila perlu (jumlah foto ikut menyesuaikan sendiri) → tekan{' '}
               <strong style={{ color: '#34d399' }}>Lakukan untuk Semua</strong>!
             </div>
           ) : editorMode === 'auto' ? (
@@ -1944,6 +2038,7 @@ export const KolasePage: React.FC<KolasePageProps> = ({
             onChangeTemplate={setTemplateState}
             onApplyAll={(rects, tpl) => void handleApplyTemplateToActive(rects, tpl)}
             onApplyAllCategories={(tpl) => void handleApplyTemplateToAllCategories(tpl)}
+            onAutoDetect={() => void handleAutoDetectTemplateForActive()}
           />
         </section>
       )}
